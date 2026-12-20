@@ -1,0 +1,253 @@
+<Window x:Class="Wortfang.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Wortfang" Width="960" Height="760" MinWidth="760" MinHeight="520"
+        WindowStartupLocation="CenterScreen" Icon="wortfang.ico">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Amber" Color="#F5B84B"/>
+        <Style x:Key="Secondary" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+        </Style>
+        <Style x:Key="Keycap" TargetType="Border">
+            <Setter Property="Background" Value="#22FFFFFF"/>
+            <Setter Property="BorderBrush" Value="#44FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1,1,1,2"/>
+            <Setter Property="CornerRadius" Value="5"/>
+            <Setter Property="Padding" Value="9,2,9,3"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="SettingLabel" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,24,0"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="24,18,24,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <DockPanel Grid.Row="0">
+            <Button DockPanel.Dock="Right" VerticalAlignment="Center" Padding="16,8" Click="TryOverlay_Click"
+                    Style="{DynamicResource AccentButtonStyle}" Content="Try the overlay now"/>
+            <StackPanel>
+                <TextBlock Text="Wortfang" FontSize="28" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display, Segoe UI"/>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                    <TextBlock Text="In your game, press" Style="{StaticResource Secondary}" FontSize="14" VerticalAlignment="Center"/>
+                    <Border Style="{StaticResource Keycap}" Margin="8,0">
+                        <TextBlock x:Name="HeaderHotkey" Text="Alt + T" FontWeight="SemiBold" FontSize="13"/>
+                    </Border>
+                    <TextBlock Text="and every word on screen becomes clickable." Style="{StaticResource Secondary}" FontSize="14" VerticalAlignment="Center"/>
+                </StackPanel>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Practice sentence / warnings -->
+        <Border Grid.Row="1" Margin="0,16,0,14" Padding="16,12" CornerRadius="8" Background="#14FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1">
+            <StackPanel>
+                <TextBlock x:Name="WarningText" Foreground="#FF9E8A" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
+                <TextBlock Text="NO GAME OPEN? TRY IT ON THIS SENTENCE" FontSize="10.5" FontWeight="SemiBold" Style="{StaticResource Secondary}"/>
+                <TextBlock x:Name="SampleText"
+                           FontSize="18" TextWrapping="Wrap" Margin="0,6,0,0" FontFamily="Georgia"/>
+            </StackPanel>
+        </Border>
+
+        <TabControl x:Name="Tabs" Grid.Row="2" SelectionChanged="Tabs_SelectionChanged">
+            <!-- ───────────── Word list ───────────── -->
+            <TabItem Header="Word list">
+                <DockPanel Margin="4,12,4,0">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="DeleteBtn" Content="Delete selected" Click="Delete_Click" Margin="0,0,8,0" IsEnabled="False"/>
+                            <Button Content="Export for Anki…" Click="Export_Click"/>
+                        </StackPanel>
+                        <TextBlock Text="Search" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource Secondary}"/>
+                        <TextBox x:Name="SearchBox" Width="220" HorizontalAlignment="Left" TextChanged="SearchBox_TextChanged"/>
+                        <TextBlock x:Name="CountText" VerticalAlignment="Center" Margin="14,0,0,0" Style="{StaticResource Secondary}"/>
+                    </DockPanel>
+                    <Grid>
+                        <DataGrid x:Name="WordGrid" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                                  HeadersVisibility="Column" GridLinesVisibility="Horizontal" SelectionMode="Extended"
+                                  RowHeight="NaN" MinRowHeight="40" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  SelectionChanged="WordGrid_SelectionChanged" CellEditEnding="WordGrid_CellEditEnding"
+                                  PreviewKeyDown="WordGrid_PreviewKeyDown">
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="Word or sentence" Width="250" SortMemberPath="Word" IsReadOnly="True">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBlock FontSize="15" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,6"><Run Text="{Binding ArticlePrefix, Mode=OneWay}" FontSize="13" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/><Run Text="{Binding Word, Mode=OneWay}" FontWeight="SemiBold"/></TextBlock>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="Translation (double-click to edit)" Width="220" Binding="{Binding Translation, UpdateSourceTrigger=LostFocus}">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="TextWrapping" Value="Wrap"/>
+                                            <Setter Property="VerticalAlignment" Value="Center"/>
+                                            <Setter Property="Margin" Value="10,6"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTemplateColumn Header="Where you met it" Width="*" IsReadOnly="True">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="10,6" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Context}" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding ContextTranslation}" TextWrapping="Wrap" FontSize="12.5"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="Added" Width="100" IsReadOnly="True" Binding="{Binding Added, StringFormat=d MMM yyyy}">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="VerticalAlignment" Value="Center"/>
+                                            <Setter Property="Margin" Value="10,6"/>
+                                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock Text="&#xE734;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="30" HorizontalAlignment="Center"
+                                       Foreground="{StaticResource Amber}"/>
+                            <TextBlock Text="Your word list is empty" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,4"/>
+                            <TextBlock Text="Open the overlay, click a word and press Save. It will show up here."
+                                       Style="{StaticResource Secondary}" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </Grid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ───────────── Practice ───────────── -->
+            <TabItem Header="Practice">
+                <Grid Margin="4,12,4,0">
+                    <TextBlock x:Name="PracticeEmpty" Text="Save a few words first, then come back here to practise them."
+                               Style="{StaticResource Secondary}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <DockPanel x:Name="PracticePanel" Visibility="Collapsed">
+                        <TextBlock x:Name="PracticeStats" DockPanel.Dock="Bottom" HorizontalAlignment="Center" Margin="0,10,0,4" Style="{StaticResource Secondary}"/>
+                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
+                            <Button x:Name="ShowAnswerBtn" Content="Show the answer" Padding="22,9" Click="ShowAnswer_Click" Style="{DynamicResource AccentButtonStyle}"/>
+                            <Button x:Name="MissedBtn" Content="Didn't know it" Padding="22,9" Click="Missed_Click" Margin="0,0,10,0" Visibility="Collapsed"/>
+                            <Button x:Name="KnewBtn" Content="Knew it" Padding="22,9" Click="Knew_Click" Visibility="Collapsed" Style="{DynamicResource AccentButtonStyle}"/>
+                        </StackPanel>
+                        <Border CornerRadius="10" Background="#14FFFFFF" BorderBrush="#22FFFFFF" BorderThickness="1" Padding="28">
+                            <StackPanel VerticalAlignment="Center" MaxWidth="640">
+                                <TextBlock x:Name="PWord" FontSize="34" FontWeight="SemiBold" HorizontalAlignment="Center" TextWrapping="Wrap"
+                                           TextAlignment="Center" FontFamily="Segoe UI Variable Display, Segoe UI"/>
+                                <TextBlock x:Name="PContext" FontSize="15" TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,0"
+                                           Style="{StaticResource Secondary}" FontFamily="Georgia"/>
+                                <StackPanel x:Name="PAnswer" Visibility="Hidden" Margin="0,22,0,0">
+                                    <TextBlock x:Name="PTrans" FontSize="24" Foreground="#8CCBFF" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
+                                    <TextBlock x:Name="PDetails" FontSize="13" Style="{StaticResource Secondary}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="PContextTr" FontSize="14" Style="{StaticResource Secondary}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- ───────────── Settings ───────────── -->
+            <TabItem Header="Settings">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="4,12,4,0">
+                    <Grid Margin="6,4,12,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Text="Overlay hotkey" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,8">
+                            <StackPanel Orientation="Horizontal">
+                                <Border Style="{StaticResource Keycap}" MinWidth="110">
+                                    <TextBlock x:Name="HotkeyBox" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                                </Border>
+                                <Button x:Name="ChangeHotkeyBtn" Content="Change…" Margin="10,0,0,0" Click="ChangeHotkey_Click"/>
+                                <Button x:Name="ResetHotkeyBtn" Content="Reset to Alt + T" Margin="8,0,0,0" Click="ResetHotkey_Click"/>
+                            </StackPanel>
+                            <TextBlock x:Name="HotkeyHint" Style="{StaticResource Secondary}" FontSize="12.5" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Text="Pick something your game doesn't use. The same keys close the overlay again."/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="1" Text="Closing the overlay" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,8">
+                            <CheckBox x:Name="EmptyClickBox" Content="Close it when I click on empty space"
+                                      Checked="EmptyClickBox_Changed" Unchecked="EmptyClickBox_Changed"/>
+                            <TextBlock Style="{StaticResource Secondary}" FontSize="12.5" Margin="0,2,0,0" TextWrapping="Wrap"
+                                       Text="Words, the translation card and the bars still work as usual. Esc and the hotkey always close it."/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="2" Text="I'm learning" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,8">
+                            <ComboBox x:Name="SourceBox" Width="240" HorizontalAlignment="Left" DisplayMemberPath="Value" SelectedValuePath="Key"
+                                      SelectionChanged="SourceBox_SelectionChanged"/>
+                            <TextBlock x:Name="SourceHint" Style="{StaticResource Secondary}" FontSize="12.5" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Text="The language your game is in."/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="3" Text="Translate into" Style="{StaticResource SettingLabel}"/>
+                        <ComboBox x:Name="LangBox" Grid.Row="3" Grid.Column="1" Width="240" HorizontalAlignment="Left" Margin="0,8"
+                                  DisplayMemberPath="Value" SelectedValuePath="Key" SelectionChanged="LangBox_SelectionChanged"/>
+
+                        <TextBlock Grid.Row="4" Text="Pronunciation voice" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
+                            <ComboBox x:Name="VoiceBox" Width="240" SelectionChanged="VoiceBox_SelectionChanged"/>
+                            <Button Content="Listen" Margin="10,0,0,0" Click="TestVoice_Click"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="5" Text="Darken the game" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
+                            <Slider x:Name="DimSlider" Width="240" Minimum="0" Maximum="0.7" ValueChanged="DimSlider_ValueChanged" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="DimText" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource Secondary}"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="6" Text="Text reading" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="6" Grid.Column="1" Margin="0,8">
+                            <ComboBox x:Name="ScaleBox" Width="240" HorizontalAlignment="Left" DisplayMemberPath="Value" SelectedValuePath="Key"
+                                      SelectionChanged="ScaleBox_SelectionChanged"/>
+                            <TextBlock Style="{StaticResource Secondary}" FontSize="12.5" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Text="If small or fancy game fonts are misread, try a larger setting. It takes a little longer."/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="7" Text="Your data" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="7" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
+                            <Button Content="Open data folder" Click="OpenData_Click"/>
+                            <TextBlock x:Name="DataPathText" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource Secondary}" FontSize="12.5"/>
+                        </StackPanel>
+
+                        <Border Grid.Row="8" Grid.ColumnSpan="2" Margin="0,18,0,0" Padding="16,12" CornerRadius="8" Background="#14FFFFFF">
+                            <StackPanel>
+                                <TextBlock Text="Good to know" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <TextBlock TextWrapping="Wrap" Style="{StaticResource Secondary}" LineHeight="20">
+                                    <Run Text="•  Set the game's display mode to Borderless or Windowed. In exclusive fullscreen, Windows minimises the game when any overlay appears."/>
+                                    <LineBreak/>
+                                    <Run Text="•  The overlay shows a frozen picture; the game itself keeps running underneath. Open it during dialogue or in a menu, not mid-fight."/>
+                                    <LineBreak/>
+                                    <Run Text="•  Only the word you click and its sentence are sent to Google Translate. Answers are remembered, so known words work offline."/>
+                                </TextBlock>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Window>

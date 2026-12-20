@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>wortfang.ico</ApplicationIcon>
+    <RootNamespace>Wortfang</RootNamespace>
+    <AssemblyName>Wortfang</AssemblyName>
+    <Version>0.1.0</Version>
+    <Product>Wortfang</Product>
+    <Description>Click any word in your game to translate it: a language-learning overlay for Windows.</Description>
+    <Copyright>Copyright (c) 2026 Wortfang contributors</Copyright>
+    <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WPF and WinForms share many type names; keep WinForms/Drawing behind explicit aliases. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+    <Resource Include="wortfang.ico" />
+  </ItemGroup>
+
+</Project>

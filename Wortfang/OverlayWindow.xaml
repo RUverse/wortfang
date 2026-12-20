@@ -1,0 +1,138 @@
+<Window x:Class="Wortfang.OverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Wortfang overlay"
+        WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
+        WindowStartupLocation="Manual" Background="Black" ThemeMode="None"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        FontFamily="Segoe UI Variable Text, Segoe UI" TextOptions.TextFormattingMode="Ideal">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Muted" Color="#A9B1C4"/>
+        <SolidColorBrush x:Key="Accent" Color="#8CCBFF"/>
+        <SolidColorBrush x:Key="Amber" Color="#F5B84B"/>
+        <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <Style x:Key="Pill" TargetType="Button">
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Background" Value="#22FFFFFF"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="11,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#44FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="Root">
+        <Image x:Name="Shot" Stretch="Fill"/>
+        <Rectangle x:Name="DimRect" Fill="Black" Opacity="0.3" IsHitTestVisible="False"/>
+
+        <!-- One translucent box per recognised word -->
+        <Canvas x:Name="WordLayer" Background="Transparent" ClipToBounds="True"/>
+
+        <!-- One bar for status, key hints and window buttons. It moves to the bottom if it would cover text. -->
+        <Border x:Name="Bar" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,16,0,16"
+                Background="#EB141821" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="10" Padding="14,7,7,7">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Wortfang" Foreground="{StaticResource Amber}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+                <TextBlock x:Name="Status" Text="Reading the screen…" Foreground="White" FontSize="13"
+                           VerticalAlignment="Center" Margin="12,0,0,0"/>
+                <Rectangle Width="1" Fill="#33FFFFFF" Margin="14,3,14,3"/>
+                <TextBlock x:Name="Hint" Foreground="{StaticResource Muted}" FontSize="13" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                <Button x:Name="RefreshBtn" Style="{StaticResource Pill}" Click="RefreshBtn_Click" IsEnabled="False"
+                        ToolTip="Read the screen again (R)" Margin="0,0,6,0">
+                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="13" Margin="0,2,0,0"/>
+                </Button>
+                <Button x:Name="ListBtn" Style="{StaticResource Pill}" Click="ListBtn_Click" Margin="0,0,6,0">
+                    <TextBlock x:Name="ListBtnText" Text="Word list"/>
+                </Button>
+                <Button Style="{StaticResource Pill}" Click="CloseBtn_Click" ToolTip="Back to the game (Esc)">
+                    <TextBlock Text="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="12" Margin="0,2,0,0"/>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <!-- Type any word to look it up, for text the reader missed. It moves to the bottom if it would cover text. -->
+        <Border x:Name="LookupBar" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16"
+                Background="#EB141821" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="10" Padding="12,5,5,5">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Muted}"
+                           VerticalAlignment="Center" Margin="0,1,0,0"/>
+                <Grid Width="230" Margin="9,0,6,0">
+                    <TextBlock x:Name="LookupHint" Text="Type a word  (Tab)" Foreground="#7C8499" FontSize="14"
+                               VerticalAlignment="Center" IsHitTestVisible="False"/>
+                    <TextBox x:Name="LookupBox" Foreground="White" CaretBrush="White" SelectionBrush="#8CCBFF" FontSize="14"
+                             VerticalAlignment="Center" MaxLength="120" ContextMenu="{x:Null}" Cursor="IBeam"
+                             TextChanged="LookupBox_TextChanged">
+                        <TextBox.Template>
+                            <ControlTemplate TargetType="TextBox">
+                                <ScrollViewer x:Name="PART_ContentHost" Background="Transparent" Margin="-2,3,0,3"/>
+                            </ControlTemplate>
+                        </TextBox.Template>
+                    </TextBox>
+                </Grid>
+                <Button x:Name="LookupClear" Style="{StaticResource Pill}" Click="LookupClear_Click" ToolTip="Clear" Visibility="Hidden">
+                    <TextBlock Text="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="11" Margin="0,2,0,0"/>
+                </Button>
+            </StackPanel>
+        </Border>
+
+        <!-- The translation card -->
+        <Canvas x:Name="CardLayer">
+            <Border x:Name="Card" Visibility="Collapsed" Width="430"
+                    Background="#F5141821" BorderBrush="#40FFFFFF" BorderThickness="1" CornerRadius="12" Padding="18,14,18,16"
+                    SizeChanged="Card_SizeChanged">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="28" ShadowDepth="6" Opacity="0.55" Color="Black"/>
+                </Border.Effect>
+                <StackPanel>
+                    <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="10,2,0,0">
+                            <Button x:Name="SpeakBtn" Style="{StaticResource Pill}" Click="SpeakBtn_Click" ToolTip="Hear it (P)" Margin="0,0,6,0">
+                                <TextBlock Text="&#xE767;" FontFamily="{StaticResource Icons}" FontSize="15" Margin="0,1,0,0"/>
+                            </Button>
+                            <Button x:Name="SaveBtn" Style="{StaticResource Pill}" Click="SaveBtn_Click">
+                                <TextBlock x:Name="SaveIcon" Text="&#xE734;" FontFamily="{StaticResource Icons}" FontSize="15" Margin="0,1,0,0"/>
+                            </Button>
+                        </StackPanel>
+                        <TextBlock x:Name="CardWord" Foreground="White" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap"
+                                   FontFamily="Segoe UI Variable Display, Segoe UI"/>
+                    </DockPanel>
+                    <TextBlock x:Name="CardLemma" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed"/>
+                    <TextBlock x:Name="CardTrans" Foreground="{StaticResource Accent}" FontSize="19" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    <StackPanel x:Name="CardDict" Margin="0,6,0,0"/>
+
+                    <StackPanel x:Name="CardContext">
+                        <Rectangle Height="1" Fill="#26FFFFFF" Margin="0,14,0,12"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <Button x:Name="SaveSentenceBtn" DockPanel.Dock="Right" Style="{StaticResource Pill}" Padding="9,5"
+                                    Click="SaveSentenceBtn_Click">
+                                <TextBlock x:Name="SaveSentenceIcon" Text="&#xE734;" FontFamily="{StaticResource Icons}" FontSize="13" Margin="0,1,0,0"/>
+                            </Button>
+                            <TextBlock Text="IN THIS SENTENCE" Foreground="#7C8499" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <TextBlock x:Name="CardSentence" Foreground="#E6E9F0" FontSize="14.5" TextWrapping="Wrap" LineHeight="21"/>
+                        <TextBlock x:Name="CardSentenceTr" Foreground="{StaticResource Muted}" FontSize="14" TextWrapping="Wrap"
+                                   LineHeight="20" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Canvas>
+    </Grid>
+</Window>

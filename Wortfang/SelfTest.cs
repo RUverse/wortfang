@@ -1,0 +1,155 @@
+using System.Diagnostics;
+using System.Text;
+using System.Windows;
+
+namespace Wortfang;
+
+/// <summary>
+/// Headless checks used while developing (never needed for normal use):
+///   --test-overlay image.png out.png [--click Wort] [--to Wort] [--type Wort] [--empty-click] [--save] [--report file]
+///   --test-ocr image.png report.txt [--find Wort,Wort]
+///   --test-main out.png [--tab n]
+///   --test-capture report.txt
+/// Combine with --data folder to keep test data away from the real word list.
+/// </summary>
+internal static class SelfTest
+{
+    public static async Task<int> RunAsync(string[] args)
+    {
+        string? Arg(string name, int offset = 1)
+        {
+            int i = Array.IndexOf(args, name);
+            return i >= 0 && i + offset < args.Length ? args[i + offset] : null;
+        }
+
+        string errorPath = Path.Combine(App.DataDir, "selftest-error.txt");
+        try
+        {
+            if (args.Contains("--test-overlay"))
+            {
+                string image = Arg("--test-overlay")!, output = Arg("--test-overlay", 2)!;
+                var bmp = ScreenCapture.LoadFile(image);
+                var cap = new Capture(bmp, 0, 0, bmp.Width, bmp.Height, "Self-test", IntPtr.Zero);
+                var sw = Stopwatch.StartNew();
+                var overlay = new OverlayWindow(cap, testMode: true);
+                overlay.Show();
+                await overlay.Ready;
+                long ocrMs = sw.ElapsedMilliseconds;
+
+                var report = new StringBuilder();
+                report.AppendLine($"read in {ocrMs} ms");
+                report.AppendLine(overlay.DescribeText());
+
+                if (Arg("--click") is { } click)
+                {
+                    bool found = await overlay.SimulateSelectAsync(click, Arg("--to"), args.Contains("--save"), args.Contains("--save-sentence"));
+                    report.AppendLine($"select '{click}': {(found ? "ok" : "NOT FOUND")}");
+                }
+                if (Arg("--type") is { } typed)
+                {
+                    await overlay.SimulateTypeAsync(typed, args.Contains("--save"));
+                    report.AppendLine($"typed '{typed}'");
+                }
+                if (args.Contains("--empty-click"))
+                {
+                    // The test window sits far off screen, so the pointer is never over a word: this is a click on empty space.
+                    bool closed = false;
+                    overlay.Closed += (_, _) => closed = true;
+                    overlay.SimulateClick();
+                    await Task.Delay(300);
+                    report.AppendLine($"empty click: {(closed ? "overlay closed" : "overlay still open")}");
+                    if (closed)
+                    {
+                        if (Arg("--report") is { } earlyReport) File.WriteAllText(earlyReport, report.ToString(), Encoding.UTF8);
+                        return 0;
+                    }
+                }
+                await Task.Delay(2500); // let the article and base-form lookups land
+                overlay.SaveSnapshot(output);
+                if (Arg("--report") is { } reportPath) File.WriteAllText(reportPath, report.ToString(), Encoding.UTF8);
+                overlay.Close();
+                return 0;
+            }
+
+            if (args.Contains("--test-ocr"))
+            {
+                // Compares ways of reading one image: --test-ocr image report.txt [--find word,word]
+                string image = Arg("--test-ocr")!, reportPath = Arg("--test-ocr", 2)!;
+                var targets = (Arg("--find") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
+                using var bmp = ScreenCapture.LoadFile(image);
+                var report = new StringBuilder($"image {bmp.Width}x{bmp.Height}\n");
+
+                async Task Try(string name, System.Drawing.Bitmap b, double scale)
+                {
+                    var sw = Stopwatch.StartNew();
+                    var lines = await Task.Run(() => OcrService.RecognizeAsync(b, App.Settings.SourceLang, scale));
+                    var words = lines.SelectMany(l => l.Words).Select(w => w.Text).ToList();
+                    var found = targets.Where(t => words.Any(w => w.Contains(t, StringComparison.OrdinalIgnoreCase)));
+                    report.AppendLine($"{name,-18} {words.Count,4} words {sw.ElapsedMilliseconds,5} ms   found: {string.Join(", ", found)}");
+                    if (args.Contains("--words")) report.AppendLine("      " + string.Join(" ", words));
+                }
+
+                foreach (double scale in new[] { 1.0, 1.5, 2.0 }) await Try($"single pass x{scale}", bmp, scale);
+
+                var timer = Stopwatch.StartNew();
+                var merged = await Task.Run(() => OcrService.ReadScreenAsync(bmp, App.Settings.SourceLang, App.Settings.OcrScale));
+                var all = merged.SelectMany(l => l.Words).Select(w => w.Text).ToList();
+                var hits = targets.Where(t => all.Any(w => w.Contains(t, StringComparison.OrdinalIgnoreCase)));
+                report.AppendLine($"{"merged passes",-18} {all.Count,4} words {timer.ElapsedMilliseconds,5} ms   found: {string.Join(", ", hits)}");
+                var text = ScreenText.Build(merged);
+                for (int i = 0; i < text.Paragraphs.Count; i++)
+                    report.AppendLine($"   [{i}] {text.Join(i, 0, text.Paragraphs[i].Tokens.Count - 1)}");
+                File.WriteAllText(reportPath, report.ToString(), Encoding.UTF8);
+                return 0;
+            }
+
+            if (args.Contains("--test-main"))
+            {
+                string output = Arg("--test-main")!;
+                var window = new MainWindow
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -30000, Top = 0, ShowActivated = false, ShowInTaskbar = false,
+                };
+                window.Show();
+                await Task.Delay(900);
+                window.SaveSnapshot(output, int.Parse(Arg("--tab") ?? "0"));
+                await Task.Delay(100);
+                return 0;
+            }
+
+            if (args.Contains("--test-capture"))
+            {
+                string reportPath = Arg("--test-capture")!;
+                var sw = Stopwatch.StartNew();
+                var cap = ScreenCapture.Grab();
+                long grabMs = sw.ElapsedMilliseconds;
+
+                long sum = 0;
+                int samples = 0;
+                for (int y = 0; y < cap.Height; y += 40)
+                    for (int x = 0; x < cap.Width; x += 40)
+                    {
+                        var c = cap.Bitmap.GetPixel(x, y);
+                        sum += (c.R + c.G + c.B) / 3;
+                        samples++;
+                    }
+
+                sw.Restart();
+                var lines = await Task.Run(() => OcrService.ReadScreenAsync(cap.Bitmap, App.Settings.SourceLang, App.Settings.OcrScale));
+                long ocrMs = sw.ElapsedMilliseconds;
+                File.WriteAllText(reportPath,
+                    $"monitor {cap.Width}x{cap.Height} at {cap.X},{cap.Y}\ngrab {grabMs} ms, average brightness {sum / Math.Max(1, samples)} (0 would mean a black capture)\n" +
+                    $"ocr {ocrMs} ms, {lines.Count} lines, {lines.Sum(l => l.Words.Count)} words\n");
+                cap.Bitmap.Dispose();
+                return 0;
+            }
+
+            return 2;
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(errorPath, ex.ToString());
+            return 1;
+        }
+    }
+}
