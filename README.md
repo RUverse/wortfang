@@ -25,6 +25,8 @@ It does not teach German from zero. It has no lessons and no grammar course; it 
 
 ## Get started
 
+### Windows
+
 You need Windows 10 or 11 with German added as a language, and the [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0) to build.
 
 ```powershell
@@ -33,31 +35,49 @@ You need Windows 10 or 11 with German added as a language, and the [.NET 9 SDK](
 
 This produces `app/Wortfang.exe`. Run it; it lives in the system tray.
 
+### macOS
+
+You need macOS 14 (Sonoma) or later, and Xcode or its Command Line Tools to build.
+
+```sh
+macos/tools/build-app.sh
+```
+
+This produces `macos/app/Wortfang.app`. Move it to Applications and open it; it lives in the menu bar. The first time you open the overlay, macOS asks whether Wortfang may see your screen: turn it on under **System Settings → Privacy & Security → Screen & System Audio Recording**, then quit and reopen Wortfang.
+
+The build is signed ad hoc, not by a registered developer. If you download it instead of building it, macOS refuses to open it at first: try once, then choose **Open Anyway** under **System Settings → Privacy & Security**.
+
+### Using it
+
 1. Open something in German: a game, or a video with German subtitles.
-2. Press **Alt + T**. The screen freezes and the words light up.
+2. Press **Alt + T** (**⌥T** on a Mac). The screen freezes and the words light up.
 3. Click a word. **S** saves it, **Shift + S** saves the sentence, **P** reads it aloud.
 4. If the screen has moved on, press **R** to read it again without leaving the overlay.
-5. Press **Esc** or **Alt + T** to go back.
+5. Press **Esc** or the hotkey again to go back.
 
-In a game, use **Borderless** or **Windowed** display mode. In a video, pause first, so it doesn't play on while you read.
+On Windows, use **Borderless** or **Windowed** display mode in a game. In a video, pause first, so it doesn't play on while you read.
 
 ## Other languages
 
-German is what Wortfang was built for, but under **Settings** you can also learn English, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian or Turkish, and translate into the language you know best. Windows must be able to read the language you are learning: add it under **Windows Settings → Time & language → Language & region**. Noun articles are German only.
+German is what Wortfang was built for, but under **Settings** you can also learn English, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian or Turkish, and translate into the language you know best. Windows must be able to read the language you are learning: add it under **Windows Settings → Time & language → Language & region**. On a Mac, text recognition for these languages comes with macOS; Settings marks any your version can't read. Noun articles are German only.
 
 ## Good to know
 
-- **Exclusive fullscreen games do not work.** Windows minimises a game in that mode when another window appears.
+- **Exclusive fullscreen games do not work on Windows.** Windows minimises a game in that mode when another window appears. On a Mac the overlay also opens over full-screen games and videos.
 - **Nothing is paused for you.** The game or video keeps running behind the frozen picture, so pause it, or open the overlay during dialogue or in a menu.
 - **Some streaming services block screen capture.** Netflix and similar services can show up as a black picture, depending on the browser. In that case there is nothing for Wortfang to read.
 - **A word on its own can translate oddly.** Trust the sentence translation, or drag across the phrase.
-- **Privacy:** reading the screen happens on your PC. Only the word you click and its sentence are sent to Google Translate, and German nouns to German Wiktionary for the article. There is no account and no telemetry.
+- **Privacy:** reading the screen happens on your computer. Only the word you click and its sentence are sent to Google Translate, and German nouns to German Wiktionary for the article. There is no account and no telemetry.
 - **The translator is unofficial.** Wortfang uses Google Translate's free web endpoint, which can change or limit requests without notice.
-- **Your words** are stored in `%APPDATA%\Wortfang\wordlist.json`.
+- **Your words** are stored in `%APPDATA%\Wortfang\wordlist.json` on Windows and `~/Library/Application Support/Wortfang/wordlist.json` on a Mac. The file is the same on both, so you can copy your list across.
 
 ## Development
 
-A single WPF app in [`Wortfang/`](Wortfang). `./tools/run-tests.ps1` runs the overlay against a generated mock game screen; it needs German text recognition and an internet connection. To offer another language, add a line to [`Languages.cs`](Wortfang/Languages.cs).
+The Windows app is a single WPF app in [`Wortfang/`](Wortfang). `./tools/run-tests.ps1` runs the overlay against a generated mock game screen; it needs German text recognition and an internet connection.
+
+The Mac app is a Swift package in [`macos/`](macos): AppKit and SwiftUI, with Vision for text recognition and ScreenCaptureKit for the screenshot. `swift test --package-path macos` runs the unit tests; `macos/tools/run-tests.sh` runs the same mock-screen checks as the Windows script (`--ocr-only` skips the ones that need the internet). Reading order, sentences and the translator live in [`macos/Sources/WortfangCore`](macos/Sources/WortfangCore), ported from `ScreenText.cs` and `Translator.cs`; a change to one should go to the other.
+
+To offer another language, add a line to [`Languages.cs`](Wortfang/Languages.cs) and to [`Languages.swift`](macos/Sources/WortfangCore/Languages.swift).
 
 ## Licence
 
