@@ -13,15 +13,18 @@ mkdir -p "$t"
 bin="$(cd "$pkg" && swift build -c release --show-bin-path)/Wortfang"
 data="$t/data"
 rm -rf "$data" "$t"/*.txt "$t"/overlay-*.png "$t"/main-*.png
+# ocr.txt is regenerated below; dictdata keeps the downloaded dictionary between runs.
 failed=0
 
+# DATA=folder run ... uses another data folder than the throwaway one.
 run() {
-    "$bin" --data "$data" "$@"
+    local d="${DATA:-$data}"
+    "$bin" --data "$d" "$@"
     local code=$?
     echo "exit $code: ${*//$t/.}"
     [ $code -eq 0 ] || failed=1
     for f in selftest-error.txt error.log; do
-        [ -f "$data/$f" ] && { head -25 "$data/$f"; rm "$data/$f"; }
+        [ -f "$d/$f" ] && { head -25 "$d/$f"; rm "$d/$f"; }
     done
 }
 
@@ -37,6 +40,18 @@ if [ "${1:-}" != "--ocr-only" ]; then
     run --test-overlay "$img" "$t/overlay-5.png" --click Straßen --save --report "$t/report-5.txt"
     run --test-overlay "$img" "$t/overlay-6.png" --click Schwert --save --report "$t/report-6.txt"
     run --test-overlay "$img" "$t/overlay-7.png" --type kragen --save --report "$t/report-7.txt"
+    run --test-overlay "$img" "$t/overlay-8.png" --click Räuber --define robber --report "$t/report-8.txt"
+
+    # The offline dictionary: downloaded once (about 20 MB) into a folder that is kept between runs.
+    DATA="$t/dictdata" run --test-dict "$t/dict.txt" --words Räuber,Straßen,ordentliche,schuldet,Gefallen,Kragen,verschollenen,ging
+    mkdir -p "$data" && rm -rf "$data/dictionaries" && cp -R "$t/dictdata/dictionaries" "$data/"
+    run --test-overlay "$img" "$t/overlay-9.png" --click Kloster --offline --report "$t/report-9.txt"
+
+    # Needs Accessibility permission for the terminal running this; without it the check is skipped.
+    "$bin" --data "$data" --test-mouse-hotkey "$t/mouse.txt"
+    code=$?
+    if [ $code -eq 4 ]; then echo "skipped: mouse hotkey (no Accessibility permission)"; else echo "exit $code: --test-mouse-hotkey"; [ $code -eq 0 ] || failed=1; fi
+
     run --test-main "$t/main-0.png" --tab 0
     run --test-main "$t/main-1.png" --tab 1
     run --test-main "$t/main-2.png" --tab 2
@@ -45,7 +60,9 @@ fi
 echo "--- ocr"; cat "$t/ocr.txt"
 if [ "${1:-}" != "--ocr-only" ]; then
     echo "--- reports"
-    for f in "$t"/report-*.txt; do echo "[$(basename "$f")]"; grep -E "read in|select|typed" "$f"; done
+    for f in "$t"/report-*.txt; do echo "[$(basename "$f")]"; grep -E "read in|select|typed|define|card:" "$f"; done
+    echo "--- offline dictionary"; cat "$t/dict.txt"
+    [ -f "$t/mouse.txt" ] && { echo "--- mouse hotkey"; cat "$t/mouse.txt"; }
     echo "--- saved words"
     [ -f "$data/wordlist.json" ] && python3 -c '
 import json, sys

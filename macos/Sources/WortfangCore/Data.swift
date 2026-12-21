@@ -79,6 +79,8 @@ public final class AppSettings: Codable {
 
     public var macHotkeyKeyCode: UInt32 = AppSettings.defaultHotkeyKeyCode
     public var macHotkeyModifiers: UInt32 = AppSettings.defaultHotkeyModifiers
+    /// A mouse button as the hotkey instead of a key: 2 middle, 3 back, 4 forward. 0 = a key.
+    public var macHotkeyMouseButton = 0
     public var closeOnEmptyClick = false // a click that hits no word, card or bar closes the overlay
     public var sourceLang = "de"
     public var targetLang = "en"
@@ -91,7 +93,7 @@ public final class AppSettings: Codable {
 
     // The Windows app's own hotkey fields (HotkeyModifiers, HotkeyVk) use Windows key codes; the Mac keeps its own.
     private enum CodingKeys: String, CodingKey {
-        case macHotkeyKeyCode = "MacHotkeyKeyCode", macHotkeyModifiers = "MacHotkeyModifiers"
+        case macHotkeyKeyCode = "MacHotkeyKeyCode", macHotkeyModifiers = "MacHotkeyModifiers", macHotkeyMouseButton = "MacHotkeyMouseButton"
         case closeOnEmptyClick = "CloseOnEmptyClick", sourceLang = "SourceLang", targetLang = "TargetLang"
         case ocrScale = "OcrScale", dim = "Dim", voice = "Voice", trayHintShown = "TrayHintShown"
     }
@@ -100,6 +102,7 @@ public final class AppSettings: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         macHotkeyKeyCode = try c.decodeIfPresent(UInt32.self, forKey: .macHotkeyKeyCode) ?? macHotkeyKeyCode
         macHotkeyModifiers = try c.decodeIfPresent(UInt32.self, forKey: .macHotkeyModifiers) ?? macHotkeyModifiers
+        macHotkeyMouseButton = try c.decodeIfPresent(Int.self, forKey: .macHotkeyMouseButton) ?? macHotkeyMouseButton
         closeOnEmptyClick = try c.decodeIfPresent(Bool.self, forKey: .closeOnEmptyClick) ?? closeOnEmptyClick
         sourceLang = try c.decodeIfPresent(String.self, forKey: .sourceLang) ?? sourceLang
         targetLang = try c.decodeIfPresent(String.self, forKey: .targetLang) ?? targetLang

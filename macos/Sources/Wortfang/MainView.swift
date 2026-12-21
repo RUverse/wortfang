@@ -23,24 +23,39 @@ final class MainModel: ObservableObject {
     func clearWarning() { warning = "" }
 
     func showHotkeyProblem() {
-        showWarning("The hotkey \(App.hotkeyText) is already used by another app. Pick a different one under Settings.")
+        if App.delegate.isMouseHotkey {
+            showWarning("To use \(App.hotkeyText) as the hotkey, Wortfang needs Accessibility permission: turn Wortfang on under "
+                        + "System Settings → Privacy & Security → Accessibility. Or pick a key under Settings.")
+        } else {
+            showWarning("The hotkey \(App.hotkeyText) is already used by another app. Pick a different one under Settings.")
+        }
+    }
+
+    /// The mouse button became usable after the permission was given.
+    func hotkeyReady() {
+        clearWarning()
+        hotkeyText = App.hotkeyText
+        hotkeyHint = Self.mouseHint
     }
 
     func refreshPermission() { hasPermission = ScreenCapture.hasPermission }
 
     var isDefaultHotkey: Bool {
-        App.settings.macHotkeyKeyCode == AppSettings.defaultHotkeyKeyCode && App.settings.macHotkeyModifiers == AppSettings.defaultHotkeyModifiers
+        App.settings.macHotkeyMouseButton == 0 && App.settings.macHotkeyKeyCode == AppSettings.defaultHotkeyKeyCode
+            && App.settings.macHotkeyModifiers == AppSettings.defaultHotkeyModifiers
     }
+
+    private static let mouseHint = "While Wortfang runs, this mouse button only opens and closes the overlay; other apps no longer see it."
 
     func startHotkeyCapture() {
         if capturingHotkey { endHotkeyCapture(); return }
         capturingHotkey = true
         App.delegate.unregisterHotkey()
-        hotkeyText = "Press the keys…"
-        hotkeyHint = "Hold ⌃, ⌥ or ⌘ and press a key. A single F-key works too."
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        hotkeyText = "Press keys or a mouse button…"
+        hotkeyHint = "Hold ⌃, ⌥ or ⌘ and press a key. A single F-key, a mouse side button or the middle button works too."
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .otherMouseDown]) { [weak self] event in
             guard let self, self.capturingHotkey else { return event }
-            self.capture(event)
+            if event.type == .otherMouseDown { self.captureMouse(event) } else { self.capture(event) }
             return nil
         }
     }
@@ -53,31 +68,53 @@ final class MainModel: ObservableObject {
             hotkeyHint = "A plain key would get in the way of typing. Hold ⌃, ⌥ or ⌘ with it."
             return
         }
-        let previous = (App.settings.macHotkeyKeyCode, App.settings.macHotkeyModifiers)
+        let previous = (App.settings.macHotkeyKeyCode, App.settings.macHotkeyModifiers, App.settings.macHotkeyMouseButton)
         App.settings.macHotkeyKeyCode = UInt32(event.keyCode)
         App.settings.macHotkeyModifiers = KeyNames.carbonModifiers(flags)
+        App.settings.macHotkeyMouseButton = 0
         capturingHotkey = false
         if App.delegate.registerHotkey() {
             App.saveSettings()
             clearWarning()
             endHotkeyCapture()
         } else {
-            (App.settings.macHotkeyKeyCode, App.settings.macHotkeyModifiers) = previous
+            (App.settings.macHotkeyKeyCode, App.settings.macHotkeyModifiers, App.settings.macHotkeyMouseButton) = previous
             endHotkeyCapture("That combination is taken by another app, so the old hotkey was kept.")
+        }
+    }
+
+    /// A side or middle mouse button can be the hotkey too, with or without ⌃, ⌥, ⇧ or ⌘.
+    /// Left and right clicks stay ordinary clicks, so Cancel still works.
+    private func captureMouse(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
+        App.settings.macHotkeyMouseButton = event.buttonNumber
+        App.settings.macHotkeyModifiers = KeyNames.carbonModifiers(flags)
+        capturingHotkey = false
+        App.saveSettings()
+        if App.delegate.registerHotkey() {
+            clearWarning()
+            endHotkeyCapture(Self.mouseHint)
+        } else {
+            // Kept, not undone: it starts working as soon as the permission is given.
+            MouseHotkey.requestPermission()
+            showHotkeyProblem()
+            endHotkeyCapture("Wortfang needs Accessibility permission to watch the mouse: turn it on under System Settings → "
+                             + "Privacy & Security → Accessibility. The button works as soon as you do.")
         }
     }
 
     func resetHotkey() {
         capturingHotkey = false
-        let previous = (App.settings.macHotkeyKeyCode, App.settings.macHotkeyModifiers)
+        let previous = (App.settings.macHotkeyKeyCode, App.settings.macHotkeyModifiers, App.settings.macHotkeyMouseButton)
         App.settings.macHotkeyKeyCode = AppSettings.defaultHotkeyKeyCode
         App.settings.macHotkeyModifiers = AppSettings.defaultHotkeyModifiers
+        App.settings.macHotkeyMouseButton = 0
         if App.delegate.registerHotkey() {
             App.saveSettings()
             clearWarning()
             endHotkeyCapture("Back to the default, \(App.hotkeyText).")
         } else {
-            (App.settings.macHotkeyKeyCode, App.settings.macHotkeyModifiers) = previous
+            (App.settings.macHotkeyKeyCode, App.settings.macHotkeyModifiers, App.settings.macHotkeyMouseButton) = previous
             endHotkeyCapture("The default is taken by another app right now, so your hotkey was kept.")
         }
     }
@@ -86,9 +123,67 @@ final class MainModel: ObservableObject {
         capturingHotkey = false
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        let ok = App.delegate.registerHotkey()
-        hotkeyHint = hint ?? (ok ? Self.defaultHotkeyHint : "That combination is taken by another app. Please choose a different one.")
+        let ok = App.delegate.hotkeyRegistered || App.delegate.registerHotkey()
+        hotkeyHint = hint ?? (ok ? Self.defaultHotkeyHint
+            : App.delegate.isMouseHotkey ? "Waiting for Accessibility permission (System Settings → Privacy & Security → Accessibility)."
+            : "That combination is taken by another app. Please choose a different one.")
         hotkeyText = App.hotkeyText
+    }
+
+    // ───────────────────────── Offline dictionary ─────────────────────────
+
+    @Published private(set) var dictStatus = ""
+    @Published private(set) var dictButton = "Download"
+    private var dictTask: Task<Void, Never>?
+
+    private var pairName: String {
+        let target = Languages.targets.first { $0.code == App.settings.targetLang }?.name ?? App.settings.targetLang
+        return "\(Languages.nameOf(App.settings.sourceLang)) → \(target)"
+    }
+
+    func refreshDictionary() {
+        if dictTask != nil { return } // a download is reporting its own progress
+        if let info = App.translator.offline.installed(App.settings.sourceLang, App.settings.targetLang) {
+            dictButton = "Remove"
+            dictStatus = "\(pairName) is installed (\(info.headwords.formatted()) entries, from FreeDict). Single words now work without "
+                + "the internet, and when the online translator refuses. Whole sentences still need it."
+        } else {
+            dictButton = "Download"
+            dictStatus = "Get a free \(pairName) dictionary from FreeDict, so single words work without the internet "
+                + "and when the online translator refuses. Whole sentences still need it."
+        }
+    }
+
+    func dictionaryButton() {
+        if let dictTask { dictTask.cancel(); return }
+        let source = App.settings.sourceLang, target = App.settings.targetLang
+        let dictionary = App.translator.offline
+        if dictionary.installed(source, target) != nil {
+            do {
+                try dictionary.remove(source, target)
+                refreshDictionary()
+            } catch {
+                dictStatus = "Couldn't remove it: " + error.localizedDescription
+            }
+            return
+        }
+
+        dictButton = "Cancel"
+        dictTask = Task {
+            var problem: String?
+            do {
+                try await dictionary.install(source, target) { step in
+                    Task { @MainActor in if self.dictTask != nil { self.dictStatus = step } }
+                }
+            } catch let error as DictionaryError {
+                problem = error.localizedDescription
+            } catch {
+                if !Task.isCancelled { problem = "Couldn't download the dictionary. Check your internet connection and try again." }
+            }
+            dictTask = nil
+            refreshDictionary()
+            if let problem { dictStatus = problem }
+        }
     }
 }
 
@@ -433,6 +528,10 @@ struct SettingsView: View {
                                 .disabled(!model.capturingHotkey && model.isDefaultHotkey)
                         }
                         Text(model.hotkeyHint).font(.system(size: 12)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if App.delegate.isMouseHotkey && !App.delegate.hotkeyRegistered && !model.capturingHotkey {
+                            Button("Open Accessibility settings") { MouseHotkey.openPermissionSettings() }
+                        }
                     }
                 }
                 LabeledContent("Closing the overlay") {
@@ -462,6 +561,15 @@ struct SettingsView: View {
                         ForEach(Languages.targets, id: \.code) { Text($0.name).tag($0.code) }
                     }
                     .labelsHidden().frame(width: 240)
+                }
+                LabeledContent("Offline dictionary") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button(model.dictButton) { model.dictionaryButton() }
+                        Text(model.dictStatus).font(.system(size: 12)).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: 420, alignment: .leading)
                 }
                 LabeledContent("Pronunciation voice") {
                     VStack(alignment: .leading, spacing: 6) {
@@ -513,7 +621,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("•  The overlay works over full-screen games and videos. If a game captures the mouse, press the hotkey again or Esc to get back.")
                     Text("•  The overlay shows a frozen picture; the game itself keeps running underneath. Open it during dialogue or in a menu, not mid-fight.")
-                    Text("•  Only the word you click and its sentence are sent to Google Translate. Answers are remembered, so known words work offline.")
+                    Text("•  Only the word you click and its sentence are sent to Google Translate (or to MyMemory when Google refuses). Answers are remembered, so known words work offline.")
                 }
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -528,6 +636,7 @@ struct SettingsView: View {
                 App.settings.targetLang = lang == "en" ? "de" : "en"
                 targetLang = App.settings.targetLang
             }
+            model.refreshDictionary()
             let voices = Speaker.voices(for: lang)
             voice = voices.contains { $0.id == App.settings.voice } ? (App.settings.voice ?? "") : (voices.first?.id ?? "")
             App.saveSettings()
@@ -539,6 +648,7 @@ struct SettingsView: View {
             }
             App.settings.targetLang = lang
             App.saveSettings()
+            model.refreshDictionary()
         }
         .onChange(of: voice) { v in
             guard !v.isEmpty else { return }
@@ -555,6 +665,7 @@ struct SettingsView: View {
         }
         .onAppear {
             model.refreshPermission()
+            model.refreshDictionary()
             if voice.isEmpty { voice = Speaker.voices(for: sourceLang).first?.id ?? "" }
         }
     }
