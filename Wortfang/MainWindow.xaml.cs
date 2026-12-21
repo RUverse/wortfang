@@ -56,6 +56,7 @@ public partial class MainWindow : Window
 
         RefreshHotkeyTexts();
         RefreshCounts();
+        RefreshDictionary();
         _loading = false;
     }
 
@@ -85,6 +86,7 @@ public partial class MainWindow : Window
         SourceHint.Foreground = readable ? (TryFindResource("TextFillColorSecondaryBrush") as Brush ?? Brushes.Gray) : WarningText.Foreground;
         if (readable) HideWarning(_ocrWarning);
         else ShowWarning(_ocrWarning = Languages.MissingOcrHelp(code));
+        RefreshDictionary();
     }
 
     private string _ocrWarning = "";
@@ -377,6 +379,7 @@ public partial class MainWindow : Window
         }
         App.Settings.TargetLang = lang;
         App.Settings.Save();
+        RefreshDictionary();
     }
 
     private void ScaleBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -407,6 +410,69 @@ public partial class MainWindow : Window
         App.Settings.Dim = Math.Round(DimSlider.Value, 2);
         DimText.Text = $"{App.Settings.Dim:P0}";
         App.Settings.Save();
+    }
+
+    // ───────────────────────── Offline dictionary ─────────────────────────
+
+    private CancellationTokenSource? _dictionaryDownload;
+
+    private static string PairName =>
+        $"{Languages.NameOf(App.Settings.SourceLang)} → {Languages.Targets.FirstOrDefault(t => t.Key == App.Settings.TargetLang).Value ?? App.Settings.TargetLang}";
+
+    private void RefreshDictionary()
+    {
+        if (_dictionaryDownload != null) return; // a download is reporting its own progress
+        var info = App.Translator.Offline.Installed(App.Settings.SourceLang, App.Settings.TargetLang);
+        DictBtn.IsEnabled = true;
+        if (info != null)
+        {
+            DictBtn.Content = "Remove";
+            DictStatus.Text = $"{PairName} is installed ({info.Headwords:N0} entries, from FreeDict). Single words now work without the internet, "
+                              + "and when the online translator refuses. Whole sentences still need it.";
+        }
+        else
+        {
+            DictBtn.Content = "Download";
+            DictStatus.Text = $"Get a free {PairName} dictionary from FreeDict, so single words work without the internet "
+                              + "and when the online translator refuses. Whole sentences still need it.";
+        }
+    }
+
+    private async void DictBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_dictionaryDownload != null) { _dictionaryDownload.Cancel(); return; }
+        string source = App.Settings.SourceLang, target = App.Settings.TargetLang;
+        var dictionary = App.Translator.Offline;
+
+        if (dictionary.Installed(source, target) != null)
+        {
+            try { dictionary.Remove(source, target); }
+            catch (Exception ex) { DictStatus.Text = "Couldn't remove it: " + ex.Message; return; }
+            RefreshDictionary();
+            return;
+        }
+
+        string? problem = null;
+        _dictionaryDownload = new CancellationTokenSource();
+        DictBtn.Content = "Cancel";
+        try
+        {
+            await dictionary.InstallAsync(source, target, new Progress<string>(step => DictStatus.Text = step), _dictionaryDownload.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            problem = ex is InvalidOperationException or InvalidDataException
+                ? ex.Message
+                : "Couldn't download the dictionary. Check your internet connection and try again.";
+        }
+        finally
+        {
+            _dictionaryDownload.Dispose();
+            _dictionaryDownload = null;
+        }
+        RefreshDictionary();
+        if (problem != null) DictStatus.Text = problem;
     }
 
     private void OpenData_Click(object sender, RoutedEventArgs e)

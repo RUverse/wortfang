@@ -616,16 +616,26 @@ public partial class OverlayWindow : Window
                 line.Inlines.Add(new Run(string.Join(", ", group.Terms)));
                 CardDict.Children.Add(line);
             }
+            if (r.Offline)
+                CardDict.Children.Add(new TextBlock
+                {
+                    Text = "from your offline dictionary",
+                    FontSize = 11.5,
+                    Foreground = Subtle,
+                    Margin = new Thickness(0, 6, 0, 0),
+                });
             if (_savedEntry is { Translation.Length: 0 })
             {
                 _savedEntry.Translation = r.Text;
                 SyncSavedEntry();
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             if (req != _request) return;
-            CardTrans.Text = "Couldn't reach the translator. Check your internet connection.";
+            CardTrans.Text = ex is TranslatorBusyException
+                ? "The translation service is limiting requests from your connection right now. Try again in a few minutes."
+                : "Couldn't reach the translator. Check your internet connection.";
             CardTrans.Foreground = Warn;
             CardTrans.FontSize = 14;
         }
@@ -652,7 +662,7 @@ public partial class OverlayWindow : Window
             catch (Exception)
             {
                 if (req != _request) return;
-                CardSentenceTr.Text = "";
+                CardSentenceTr.Text = _curResult?.Offline == true ? "Whole sentences need the online translator." : "";
             }
         }
     }
