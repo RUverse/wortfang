@@ -5,8 +5,12 @@ import WortfangCore
 /// Headless checks used while developing (never needed for normal use), as in the Windows app:
 ///   --test-overlay image.png out.png [--click Wort] [--to Wort] [--type Wort] [--empty-click] [--save] [--save-sentence] [--report file]
 ///   --test-ocr image.png report.txt [--find Wort,Wort] [--words]
+///   --test-dict report.txt [--archive file.tar.xz] [--words Wort,Wort]
 ///   --test-main out.png [--tab n]
 ///   --test-capture report.txt
+///   --test-mouse-hotkey report.txt
+/// --test-overlay also takes --define word (click a word of the translation) and --offline, which answers from the
+/// downloaded dictionary only.
 /// Combine with --data folder to keep test data away from the real word list.
 @MainActor
 enum SelfTest {
@@ -18,6 +22,7 @@ enum SelfTest {
         let errorURL = App.dataDir.appendingPathComponent("selftest-error.txt")
         do {
             if let image = arg("--test-overlay"), let output = arg("--test-overlay", 2) {
+                Translator.forceOffline = args.contains("--offline")
                 let cg = try ScreenCapture.loadFile(image)
                 // One point per pixel, far off screen.
                 let frame = CGRect(x: -30000, y: 0, width: cg.width, height: cg.height)
@@ -47,10 +52,73 @@ enum SelfTest {
                     }
                 }
                 try await Task.sleep(nanoseconds: 2_500_000_000) // let the article and base-form lookups land
+                if let define = arg("--define") {
+                    await controller.model.showDefinition(define, phrase: nil)
+                    report += "define '\(define)': \(controller.model.describeDefinition())\n"
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                }
+                report += "card: \(controller.model.cardWord) = \(controller.model.translation)\(controller.model.cardOffline ? " (offline)" : "")\n"
                 try snapshot(controller.host, to: output)
                 if let reportPath = arg("--report") { try report.write(toFile: reportPath, atomically: true, encoding: .utf8) }
                 controller.panel.close()
                 return 0
+            }
+
+            if let reportPath = arg("--test-dict") {
+                // Installs a FreeDict archive (or downloads the dictionary) into the data folder and looks words up.
+                let sl = App.settings.sourceLang, tl = App.settings.targetLang
+                let dict = App.translator.offline
+                var report = ""
+                var start = Date()
+                func ms() -> Int { Int(Date().timeIntervalSince(start) * 1000) }
+                if let archive = arg("--archive") {
+                    try dict.installFromArchive(URL(fileURLWithPath: archive), pair: OfflineDictionary.pairFor(sl, tl)!, edition: "test", headwords: 0) { _ in }
+                } else if dict.installed(sl, tl) == nil {
+                    try await dict.install(sl, tl) { _ in }
+                }
+                report += "install: \(ms()) ms\n"
+                start = Date()
+                let info = dict.installed(sl, tl)
+                report += "load: \(ms()) ms, \(info?.headwords ?? 0) headwords, edition \(info?.edition ?? "-")\n"
+                for word in (arg("--words") ?? "").split(separator: ",").map(String.init) {
+                    start = Date()
+                    let r = dict.lookup(word, source: sl, target: tl)
+                    let article = dict.article(word, source: sl, target: tl)
+                    let took = ms()
+                    let art = article.map { $0.baseForm == nil ? "[\($0.article)] " : "[\($0.article) \($0.baseForm!)] " } ?? ""
+                    if let r {
+                        let groups = r.dict.map { "\($0.pos): \($0.terms.joined(separator: ", "))" }.joined(separator: "; ")
+                        report += "\(word): \(art)\(r.text) | base: \(r.baseForm ?? "") | \(groups) (\(took) ms)\n"
+                    } else {
+                        report += "\(word): (not found) \(art)(\(took) ms)\n"
+                    }
+                }
+                try report.write(toFile: reportPath, atomically: true, encoding: .utf8)
+                return 0
+            }
+
+            if let reportPath = arg("--test-mouse-hotkey") {
+                // Makes the "forward" side button the hotkey, presses it by software and counts what arrives. Needs
+                // Accessibility permission for whatever runs the test; exit code 4 means it was not given.
+                let hotkey = MouseHotkey()
+                var presses = 0
+                hotkey.onPress = { presses += 1 }
+                let hooked = hotkey.register(button: 4, modifiers: 0)
+                if hooked {
+                    let at = CGEvent(source: nil)?.location ?? .zero
+                    for _ in 0..<2 {
+                        for type in [CGEventType.otherMouseDown, .otherMouseUp] {
+                            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: CGMouseButton(rawValue: 4)!)
+                            event?.setIntegerValueField(.mouseEventButtonNumber, value: 4)
+                            event?.post(tap: .cghidEventTap)
+                        }
+                        try await Task.sleep(nanoseconds: 250_000_000)
+                    }
+                }
+                hotkey.unregister()
+                try "hotkey: \(KeyNames.describe(mouseButton: 4, modifiers: 0))\nhooked: \(hooked)\npresses seen: \(presses) of 2\n"
+                    .write(toFile: reportPath, atomically: true, encoding: .utf8)
+                return !hooked ? 4 : presses == 2 ? 0 : 1
             }
 
             if let image = arg("--test-ocr"), let reportPath = arg("--test-ocr", 2) {

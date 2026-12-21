@@ -9,7 +9,11 @@ enum App {
     static var vocab = VocabStore(fileURL: nil)
     static var translator = Translator(cacheURL: nil) { (App.settings.sourceLang, App.settings.targetLang) }
 
-    static var hotkeyText: String { KeyNames.describe(keyCode: settings.macHotkeyKeyCode, modifiers: settings.macHotkeyModifiers) }
+    static var hotkeyText: String {
+        settings.macHotkeyMouseButton > 0
+            ? KeyNames.describe(mouseButton: settings.macHotkeyMouseButton, modifiers: settings.macHotkeyModifiers)
+            : KeyNames.describe(keyCode: settings.macHotkeyKeyCode, modifiers: settings.macHotkeyModifiers)
+    }
     static var defaultHotkeyText: String {
         KeyNames.describe(keyCode: AppSettings.defaultHotkeyKeyCode, modifiers: AppSettings.defaultHotkeyModifiers)
     }
@@ -21,7 +25,8 @@ enum App {
         try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
         settings = AppSettings.load(from: dataDir.appendingPathComponent("settings.json"))
         vocab = VocabStore.load(from: dataDir.appendingPathComponent("wordlist.json"))
-        translator = Translator(cacheURL: dataDir.appendingPathComponent("translation-cache.json")) {
+        translator = Translator(cacheURL: dataDir.appendingPathComponent("translation-cache.json"),
+                                dictionaryRoot: dataDir.appendingPathComponent("dictionaries", isDirectory: true)) {
             (App.settings.sourceLang, App.settings.targetLang)
         }
     }
@@ -34,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let showNotification = Notification.Name("io.github.ruverse.wortfang.show")
 
     private let hotkey = Hotkey()
+    private let mouseHotkey = MouseHotkey()
+    private var permissionTimer: Timer?
     private var statusItem: NSStatusItem?
     private var overlayItem: NSMenuItem?
     private var overlay: OverlayController?
@@ -69,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         hotkey.onPress = { [weak self] in self?.toggleOverlay() }
+        mouseHotkey.onPress = { [weak self] in self?.toggleOverlay() }
         createStatusItem()
         let ok = registerHotkey()
         showMain()
@@ -91,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
-        hotkey.unregister()
+        unregisterHotkey()
         App.translator.flush()
     }
 
@@ -102,9 +110,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // ───────────────────────── Hotkey ─────────────────────────
 
+    var isMouseHotkey: Bool { App.settings.macHotkeyMouseButton > 0 }
+
     @discardableResult
     func registerHotkey() -> Bool {
-        hotkeyRegistered = hotkey.register(keyCode: App.settings.macHotkeyKeyCode, modifiers: App.settings.macHotkeyModifiers)
+        unregisterHotkey()
+        if isMouseHotkey {
+            hotkeyRegistered = mouseHotkey.register(button: App.settings.macHotkeyMouseButton, modifiers: App.settings.macHotkeyModifiers)
+            if !hotkeyRegistered { waitForAccessibility() }
+        } else {
+            hotkeyRegistered = hotkey.register(keyCode: App.settings.macHotkeyKeyCode, modifiers: App.settings.macHotkeyModifiers)
+        }
         overlayItem?.title = "Open overlay  (\(App.hotkeyText))"
         statusItem?.button?.toolTip = "Wortfang: press \(App.hotkeyText) in your game"
         return hotkeyRegistered
@@ -112,7 +128,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func unregisterHotkey() {
         hotkey.unregister()
+        mouseHotkey.unregister()
         hotkeyRegistered = false
+    }
+
+    /// A mouse button needs Accessibility permission. Once it is given in System Settings, the button starts working
+    /// without a restart.
+    private func waitForAccessibility() {
+        permissionTimer?.invalidate()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                guard self.isMouseHotkey, !self.hotkeyRegistered else { return timer.invalidate() }
+                guard MouseHotkey.hasPermission else { return }
+                timer.invalidate()
+                if self.registerHotkey() { MainModel.shared.hotkeyReady() }
+            }
+        }
     }
 
     // ───────────────────────── Overlay ─────────────────────────

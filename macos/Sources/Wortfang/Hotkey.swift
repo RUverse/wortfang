@@ -30,6 +30,80 @@ final class Hotkey {
     }
 }
 
+/// A side or middle mouse button as the hotkey. Carbon hotkeys take only keys, so an event tap watches the mouse
+/// buttons instead. The chosen button is kept from the app underneath, or a side button would also go "back" in
+/// the browser; that is what needs Accessibility permission (System Settings → Privacy & Security → Accessibility).
+final class MouseHotkey {
+    var onPress: (() -> Void)?
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var button = 0
+    private var modifiers: UInt32 = 0
+    private var swallowRelease = false
+
+    static var hasPermission: Bool { AXIsProcessTrusted() }
+
+    /// Shows the system's request for Accessibility permission (once; after that it only opens the list).
+    static func requestPermission() {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+    }
+
+    static func openPermissionSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+
+    /// Returns false when Wortfang may not watch the mouse yet.
+    @discardableResult
+    func register(button: Int, modifiers: UInt32) -> Bool {
+        unregister()
+        self.button = button
+        self.modifiers = modifiers
+        let mask = CGEventMask(1 << CGEventType.otherMouseDown.rawValue) | CGEventMask(1 << CGEventType.otherMouseUp.rawValue)
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask,
+                                          callback: { _, type, event, info in
+                                              Unmanaged<MouseHotkey>.fromOpaque(info!).takeUnretainedValue().handle(type, event)
+                                          },
+                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        self.tap = tap
+        self.source = source
+        return true
+    }
+
+    func unregister() {
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap { CFMachPortInvalidate(tap) }
+        tap = nil
+        source = nil
+        swallowRelease = false
+    }
+
+    /// Runs for every press of a mouse button other than left and right. It has to answer at once, or the whole
+    /// mouse lags, so the overlay is opened afterwards.
+    private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        if Int(event.getIntegerValueField(.mouseEventButtonNumber)) == button {
+            if type == .otherMouseDown && KeyNames.carbonModifiers(event.flags) == modifiers {
+                swallowRelease = true
+                DispatchQueue.main.async { [weak self] in self?.onPress?() }
+                return nil
+            }
+            if type == .otherMouseUp && swallowRelease {
+                swallowRelease = false
+                return nil
+            }
+        }
+        return Unmanaged.passUnretained(event)
+    }
+}
+
 /// Names keys the way macOS menus do: ⌃⌥⇧⌘ followed by the key as the current keyboard layout labels it.
 enum KeyNames {
     static func carbonModifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
@@ -41,13 +115,39 @@ enum KeyNames {
         return mods
     }
 
-    static func describe(keyCode: UInt32, modifiers: UInt32) -> String {
+    static func carbonModifiers(_ flags: CGEventFlags) -> UInt32 {
+        var mods: UInt32 = 0
+        if flags.contains(.maskControl) { mods |= UInt32(controlKey) }
+        if flags.contains(.maskAlternate) { mods |= UInt32(optionKey) }
+        if flags.contains(.maskShift) { mods |= UInt32(shiftKey) }
+        if flags.contains(.maskCommand) { mods |= UInt32(cmdKey) }
+        return mods
+    }
+
+    static func symbols(_ modifiers: UInt32) -> String {
         var s = ""
         if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
         if modifiers & UInt32(optionKey) != 0 { s += "⌥" }
         if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
         if modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
-        return s + name(keyCode: keyCode)
+        return s
+    }
+
+    static func describe(keyCode: UInt32, modifiers: UInt32) -> String { symbols(modifiers) + name(keyCode: keyCode) }
+
+    /// "Mouse side button (back)", with any modifiers in front: "⌥ Middle mouse button".
+    static func describe(mouseButton: Int, modifiers: UInt32) -> String {
+        let mods = symbols(modifiers)
+        return mods.isEmpty ? mouseButtonName(mouseButton) : mods + " " + mouseButtonName(mouseButton)
+    }
+
+    static func mouseButtonName(_ button: Int) -> String {
+        switch button {
+        case 2: "Middle mouse button"
+        case 3: "Mouse side button (back)"
+        case 4: "Mouse side button (forward)"
+        default: "Mouse button \(button + 1)"
+        }
     }
 
     static let functionKeys: [Int: String] = [

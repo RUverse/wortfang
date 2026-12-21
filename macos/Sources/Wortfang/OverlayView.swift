@@ -182,23 +182,39 @@ struct OverlayView: View {
                            help: model.wordSaved ? "Saved. Click to remove it (S)" : "Save to your word list (S)") { model.toggleSave() }
             }
             if let lemma = model.lemma {
-                Text(lemma).font(.system(size: 13)).foregroundColor(Palette.muted).padding(.top, 2)
+                Text(AttributedString(lemma) + (model.lemmaMeaning.isEmpty ? AttributedString() : AttributedString("  =  ") + definable(model.lemmaMeaning)))
+                    .font(.system(size: 13))
+                    .foregroundColor(Palette.muted)
+                    .tint(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
             }
-            Text(model.translation)
+            Text(model.translationWarn || model.translation == "…" || model.translation == "—"
+                 ? AttributedString(model.translation) : definable(model.translation))
                 .font(.system(size: model.translationWarn ? 14 : 19))
                 .foregroundColor(model.translationWarn ? Palette.warn : Palette.accent)
+                .tint(Palette.accent)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
-            if !model.dict.isEmpty {
+            if !model.dict.isEmpty || model.cardOffline {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(model.dict, id: \.pos) { group in
                         (Text(group.pos + "   ").italic().foregroundColor(Palette.muted)
-                            + Text(group.terms.joined(separator: ", ")).foregroundColor(Palette.soft))
+                            + Text(group.terms.enumerated().reduce(AttributedString()) { line, term in
+                                line + AttributedString(term.offset > 0 ? ", " : "") + definable(term.element)
+                            }).foregroundColor(Palette.soft))
                             .font(.system(size: 13.5))
+                            .tint(Palette.soft)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if model.cardOffline {
+                        Text("from your offline dictionary").font(.system(size: 11.5)).foregroundColor(Palette.subtle).padding(.top, 4)
                     }
                 }
                 .padding(.top, 6)
+            }
+            if let definition = model.definition {
+                definitionBox(definition).padding(.top, 10)
             }
             if !model.sentenceRuns.isEmpty {
                 Rectangle().fill(Color.white.opacity(0.15)).frame(height: 1).padding(.top, 14).padding(.bottom, 12)
@@ -231,9 +247,70 @@ struct OverlayView: View {
         }
         .padding(EdgeInsets(top: 14, leading: 18, bottom: 16, trailing: 18))
         .frame(width: OverlayModel.cardWidth, alignment: .leading)
+        .environment(\.openURL, OpenURLAction { url in
+            model.openDefinitionLink(url)
+            return .handled
+        })
         .background(RoundedRectangle(cornerRadius: 12).fill(Palette.card))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.25)))
         .shadow(color: .black.opacity(0.55), radius: 14, y: 6)
+    }
+}
+
+extension OverlayView {
+    /// A piece of translation with each of its words clickable: a click explains the word. Only when translating
+    /// into English, which is what English Wiktionary can explain.
+    func definable(_ term: String) -> AttributedString {
+        var out = AttributedString()
+        for piece in Definable.pieces(term) {
+            var run = AttributedString(piece.text)
+            if model.canDefine && piece.isWord {
+                var link = URLComponents()
+                link.scheme = "wortfang-define"
+                link.host = "word"
+                link.queryItems = [URLQueryItem(name: "w", value: piece.text)] + (piece.phrase.map { [URLQueryItem(name: "p", value: $0)] } ?? [])
+                run.link = link.url
+            }
+            out += run
+        }
+        return out
+    }
+
+    func definitionBox(_ definition: OverlayModel.Definition) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            switch definition {
+            case .message(let text):
+                Text(text).font(.system(size: 13)).foregroundColor(Palette.muted).fixedSize(horizontal: false, vertical: true)
+            case .found(let head, let note, let groups):
+                HStack(alignment: .top, spacing: 6) {
+                    (Text(head).font(.system(size: 14, weight: .semibold)).foregroundColor(.white)
+                        + Text(note.map { "   " + $0 } ?? "").font(.system(size: 12)).foregroundColor(Palette.subtle))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button { model.hideDefinition() } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundColor(Palette.subtle)
+                            .padding(EdgeInsets(top: 3, leading: 6, bottom: 3, trailing: 0)).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .help("Hide the definition")
+                }
+                ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                    if !group.pos.isEmpty {
+                        Text(group.pos).italic().font(.system(size: 12)).foregroundColor(Palette.muted).padding(.top, 5)
+                    }
+                    ForEach(Array(group.terms.prefix(index == 0 ? 3 : 2).enumerated()), id: \.offset) { n, text in
+                        (Text(group.terms.count > 1 ? "\(n + 1).  " : "").foregroundColor(Palette.subtle) + Text(text).foregroundColor(Palette.soft))
+                            .font(.system(size: 13))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Text("from Wiktionary").font(.system(size: 11)).foregroundColor(Palette.subtle).padding(.top, 6)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: 9, leading: 12, bottom: 10, trailing: 12))
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
     }
 }
 

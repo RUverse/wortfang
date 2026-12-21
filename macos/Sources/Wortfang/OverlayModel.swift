@@ -17,6 +17,12 @@ final class OverlayModel: ObservableObject {
 
     enum BoxStyle { case normal, saved, hover, selected }
 
+    /// What the card shows about a word of the translation that was clicked.
+    enum Definition: Equatable {
+        case message(String)
+        case found(head: String, note: String?, groups: [DictGroup])
+    }
+
     static let cardWidth: CGFloat = 430
     static let edge: CGFloat = 16
 
@@ -46,6 +52,9 @@ final class OverlayModel: ObservableObject {
     @Published private(set) var translation = "…"
     @Published private(set) var translationWarn = false
     @Published private(set) var dict: [DictGroup] = []
+    @Published private(set) var cardOffline = false     // the answer came from the downloaded dictionary
+    @Published private(set) var lemmaMeaning = ""       // the base form's translation, shown after the lemma line
+    @Published private(set) var definition: Definition?
     @Published private(set) var sentenceRuns: [Run] = []
     @Published private(set) var sentenceTranslation = ""
     @Published private(set) var wordSaved = false
@@ -421,8 +430,10 @@ final class OverlayModel: ObservableObject {
 
         renderWord()
         renderLemma()
+        hideDefinition()
         translation = "…"
         translationWarn = false
+        cardOffline = false
         dict = []
         sentenceRuns = hasContext ? runs : []
         sentenceTranslation = hasContext ? "…" : ""
@@ -461,13 +472,16 @@ final class OverlayModel: ObservableObject {
                 }
             }
             dict = Array(r.dict.prefix(3))
+            cardOffline = r.offline
             if let savedEntry, savedEntry.translation.isEmpty {
                 savedEntry.translation = r.text
                 syncSavedEntry()
             }
         } catch {
             if req != request { return }
-            translation = "Couldn't reach the translator. Check your internet connection."
+            translation = error is TranslatorBusyError
+                ? "The translation service is limiting requests from your connection right now. Try again in a few minutes."
+                : "Couldn't reach the translator. Check your internet connection."
             translationWarn = true
         }
 
@@ -487,7 +501,7 @@ final class OverlayModel: ObservableObject {
                 }
             } catch {
                 if req != request { return }
-                sentenceTranslation = ""
+                sentenceTranslation = curResult?.offline == true ? "Whole sentences need the online translator." : ""
             }
         }
     }
@@ -500,11 +514,12 @@ final class OverlayModel: ObservableObject {
     private func renderLemma() {
         if curBase.isEmpty {
             lemma = nil
+            lemmaMeaning = ""
             return
         }
         let article = curBaseArticle.isEmpty ? "" : curBaseArticle + " "
-        let meaning = curBaseTr.isEmpty ? "" : "  =  \(curBaseTr)"
-        lemma = "base form: \(article)\(curBase)\(meaning)"
+        lemma = "base form: \(article)\(curBase)"
+        lemmaMeaning = curBaseTr
     }
 
     private func setBase(_ baseForm: String, _ req: Int) {
@@ -528,7 +543,7 @@ final class OverlayModel: ObservableObject {
     /// Looks up der/die/das. For "Klöstern" the article belongs to the base form ("das Kloster"), so it goes on that line.
     private func showArticle(_ word: String, _ req: Int) async {
         // No article is fine; the translation does not depend on it.
-        guard let info = try? await App.translator.article(word), req == request else { return }
+        guard let info = await App.translator.article(word), req == request else { return }
         if let base = info.baseForm {
             setBase(base, req)
             curBaseArticle = info.article
@@ -538,6 +553,58 @@ final class OverlayModel: ObservableObject {
             renderWord()
         }
         syncSavedEntry()
+    }
+
+    // ───────────────────────── Definitions of the translation ─────────────────────────
+
+    private var defRequest = 0
+
+    var canDefine: Bool { App.translator.canDefine }
+
+    func hideDefinition() {
+        defRequest += 1
+        definition = nil
+    }
+
+    /// Explains a word of the translation, for the times when the translation is itself a word you don't know
+    /// ("elegy"). A short phrase around it is tried whole first ("station house").
+    func showDefinition(_ word: String, phrase: String?) async {
+        defRequest += 1
+        let req = defRequest, card = request
+        definition = .message("Looking up “\(word)”…")
+        var found: TranslationResult?
+        do {
+            if let phrase { found = try await App.translator.define(phrase) }
+            if found == nil { found = try await App.translator.define(word) }
+        } catch {
+            if req == defRequest && card == request { definition = .message("Couldn't reach the dictionary. Check your internet connection.") }
+            return
+        }
+        guard req == defRequest, card == request else { return }
+        guard let found else {
+            definition = .message("No definition found for “\(word)”.")
+            return
+        }
+        definition = .found(head: found.baseForm ?? word, note: found.text.isEmpty ? nil : "\(word): \(found.text)",
+                            groups: Array(found.dict.prefix(2)))
+    }
+
+    /// A click on a word of the translation arrives as a link.
+    func openDefinitionLink(_ url: URL) {
+        guard url.scheme == "wortfang-define",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let word = items.first(where: { $0.name == "w" })?.value else { return }
+        let phrase = items.first { $0.name == "p" }?.value
+        Task { await showDefinition(word, phrase: phrase) }
+    }
+
+    func describeDefinition() -> String {
+        switch definition {
+        case nil: return "(nothing)"
+        case .message(let text): return text
+        case .found(let head, let note, let groups):
+            return ([head] + (note.map { [$0] } ?? []) + groups.map { "\($0.pos): \($0.terms.joined(separator: " / "))" }).joined(separator: " | ")
+        }
     }
 
     private func syncSavedEntry() {

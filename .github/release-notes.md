@@ -15,6 +15,6 @@ Neither file is signed by a registered developer, so both systems ask before the
 
 `SHA256SUMS.txt` lists the checksums of both files.
 
-## Windows and Mac are not level yet
+## Tested so far
 
-The Mac app is newer. It does not have the offline dictionary, the fallbacks for when the translator limits requests, mouse-button hotkeys or definitions of English words yet. It has been tested on Apple silicon; Intel Macs and full-screen games are untested.
+Both apps have the same features. The Mac app has been tested on Apple silicon; Intel Macs and full-screen games are untested. To use a mouse button as the hotkey on a Mac, Wortfang also needs **System Settings → Privacy & Security → Accessibility**.
