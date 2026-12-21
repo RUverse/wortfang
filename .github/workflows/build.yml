@@ -22,3 +22,25 @@ jobs:
         with:
           name: Wortfang
           path: app/Wortfang.exe
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Unit tests
+        run: swift test --package-path macos
+
+      - name: Build the app (Apple silicon and Intel)
+        run: macos/tools/build-app.sh --universal
+
+      - name: Text recognition check
+        run: macos/tools/run-tests.sh --ocr-only
+
+      - name: Pack the disk image
+        run: macos/tools/make-dmg.sh Wortfang.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Wortfang-macOS
+          path: Wortfang.dmg
