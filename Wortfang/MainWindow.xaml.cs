@@ -286,10 +286,10 @@ public partial class MainWindow : Window
         if (_capturingHotkey) { EndHotkeyCapture(); return; }
         _capturingHotkey = true;
         TheApp.UnregisterHotkey();
-        HotkeyBox.Text = "Press the keys…";
+        HotkeyBox.Text = "Press keys or a mouse button…";
         ResetHotkeyBtn.IsEnabled = true;
         ChangeHotkeyBtn.Content = "Cancel";
-        HotkeyHint.Text = "Hold Ctrl, Alt or Shift and press a key. A single F-key works too.";
+        HotkeyHint.Text = "Hold Ctrl, Alt or Shift and press a key. A single F-key, a mouse side button or the middle button works too.";
     }
 
     private void EndHotkeyCapture(string? hint = null)
@@ -331,15 +331,47 @@ public partial class MainWindow : Window
             return;
         }
 
+        ApplyHotkey(mods, KeyInterop.VirtualKeyFromKey(key));
+    }
+
+    /// <summary>A side or middle mouse button can be the hotkey too, with or without Ctrl, Alt or Shift.</summary>
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    {
+        int vk = e.ChangedButton switch
+        {
+            MouseButton.XButton1 => Native.VK_XBUTTON1,
+            MouseButton.XButton2 => Native.VK_XBUTTON2,
+            MouseButton.Middle => Native.VK_MBUTTON,
+            _ => 0, // left and right clicks stay ordinary clicks, so Cancel still works
+        };
+        if (!_capturingHotkey || vk == 0)
+        {
+            base.OnPreviewMouseDown(e);
+            return;
+        }
+
+        e.Handled = true;
+        uint mods = 0;
+        var held = Keyboard.Modifiers;
+        if (held.HasFlag(ModifierKeys.Control)) mods |= Native.MOD_CONTROL;
+        if (held.HasFlag(ModifierKeys.Alt)) mods |= Native.MOD_ALT;
+        if (held.HasFlag(ModifierKeys.Shift)) mods |= Native.MOD_SHIFT;
+        ApplyHotkey(mods, vk);
+    }
+
+    private void ApplyHotkey(uint mods, int vk)
+    {
         var previous = (App.Settings.HotkeyModifiers, App.Settings.HotkeyVk);
         App.Settings.HotkeyModifiers = mods;
-        App.Settings.HotkeyVk = KeyInterop.VirtualKeyFromKey(key);
+        App.Settings.HotkeyVk = vk;
         _capturingHotkey = false;
         if (TheApp.RegisterHotkey())
         {
             App.Settings.Save();
             WarningText.Visibility = Visibility.Collapsed;
-            EndHotkeyCapture();
+            EndHotkeyCapture(App.IsMouseHotkey(vk)
+                ? "While Wortfang runs, this mouse button only opens and closes the overlay; other programs no longer see it."
+                : null);
         }
         else
         {

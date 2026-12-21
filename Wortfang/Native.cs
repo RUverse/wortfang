@@ -33,6 +33,68 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    // Mouse buttons cannot be registered as a hotkey, so they are watched with a low-level mouse hook.
+    public const int WH_MOUSE_LL = 14;
+    public const int WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208, WM_XBUTTONDOWN = 0x020B, WM_XBUTTONUP = 0x020C;
+    public const int VK_MBUTTON = 0x04, VK_XBUTTON1 = 0x05, VK_XBUTTON2 = 0x06;
+    public const int VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12;
+
+    public delegate IntPtr LowLevelMouseProc(int code, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc proc, IntPtr hMod, uint threadId);
+
+    [DllImport("user32.dll")]
+    public static extern bool UnhookWindowsHookEx(IntPtr hook);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr GetModuleHandle(string? moduleName);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vk);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx, dy;
+        public uint mouseData, dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;      // 0 = mouse
+        public MOUSEINPUT mi;  // the largest member of the union, so the size comes out right
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    /// <summary>Presses and releases a mouse side button, for the self-test. 1 = back, 2 = forward.</summary>
+    public static void ClickSideButton(uint button)
+    {
+        var inputs = new[]
+        {
+            new INPUT { type = 0, mi = new MOUSEINPUT { mouseData = button, dwFlags = 0x0080 } }, // MOUSEEVENTF_XDOWN
+            new INPUT { type = 0, mi = new MOUSEINPUT { mouseData = button, dwFlags = 0x0100 } }, // MOUSEEVENTF_XUP
+        };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 

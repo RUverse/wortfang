@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -563,6 +564,7 @@ public partial class OverlayWindow : Window
         CardTrans.Foreground = (Brush)FindResource("Accent");
         CardTrans.FontSize = 19;
         CardDict.Children.Clear();
+        HideDefinition();
 
         CardContext.Visibility = hasContext ? Visibility.Visible : Visibility.Collapsed;
         CardSentence.Inlines.Clear();
@@ -591,7 +593,7 @@ public partial class OverlayWindow : Window
             var r = await wordTask;
             if (req != _request) return;
             _curResult = r;
-            CardTrans.Text = r.Text.Length > 0 ? r.Text : "—";
+            if (r.Text.Length > 0) SetDefinable(CardTrans, r.Text); else CardTrans.Text = "—";
             bool hasBase = !string.IsNullOrEmpty(r.BaseForm) && !string.Equals(r.BaseForm, query, StringComparison.OrdinalIgnoreCase);
             if (hasBase && _curBase.Length == 0) SetBase(r.BaseForm!, req);
             if (single && !asWritten)
@@ -613,7 +615,11 @@ public partial class OverlayWindow : Window
             {
                 var line = new TextBlock { FontSize = 13.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0), Foreground = Soft };
                 line.Inlines.Add(new Run(group.Pos + "   ") { Foreground = Muted, FontStyle = FontStyles.Italic });
-                line.Inlines.Add(new Run(string.Join(", ", group.Terms)));
+                for (int i = 0; i < group.Terms.Count; i++)
+                {
+                    if (i > 0) line.Inlines.Add(new Run(", "));
+                    AddDefinable(line, group.Terms[i]);
+                }
                 CardDict.Children.Add(line);
             }
             if (r.Offline)
@@ -683,9 +689,136 @@ public partial class OverlayWindow : Window
             return;
         }
         string article = _curBaseArticle.Length > 0 ? _curBaseArticle + " " : "";
-        string meaning = _curBaseTr.Length > 0 ? $"  =  {_curBaseTr}" : "";
-        CardLemma.Text = $"base form: {article}{_curBase}{meaning}";
+        CardLemma.Inlines.Clear();
+        CardLemma.Inlines.Add(new Run($"base form: {article}{_curBase}"));
+        if (_curBaseTr.Length > 0)
+        {
+            CardLemma.Inlines.Add(new Run("  =  "));
+            AddDefinable(CardLemma, _curBaseTr);
+        }
         CardLemma.Visibility = Visibility.Visible;
+    }
+
+    // ───────────────────────── Definitions of the translation ─────────────────────────
+
+    private int _defRequest;
+
+    private void SetDefinable(TextBlock block, string text)
+    {
+        block.Inlines.Clear();
+        AddDefinable(block, text);
+    }
+
+    /// <summary>
+    /// Adds a piece of translation to the card with each of its words clickable: a click explains the word, for the
+    /// times when the translation is itself a word you don't know ("elegy"). Only when translating into English.
+    /// </summary>
+    private void AddDefinable(TextBlock block, string term)
+    {
+        if (!Translator.CanDefine)
+        {
+            block.Inlines.Add(new Run(term));
+            return;
+        }
+        // Labels such as "[Br.]" and placeholders such as "sb." are not words to look up.
+        string phrase = Regex.Replace(Regex.Replace(term, @"\[[^\]]*\]", " "), @"\s+", " ").Trim();
+        int words = phrase.Count(c => c == ' ') + 1;
+        foreach (Match piece in Regex.Matches(term, @"\[[^\]]*\]|[\p{L}][\p{L}\p{M}'’-]*|[^\p{L}\[]+|\["))
+        {
+            string value = piece.Value;
+            bool word = char.IsLetter(value[0]) && value.Length > 1 && !value.EndsWith('.') && !(piece.Index + piece.Length < term.Length && term[piece.Index + piece.Length] == '.' && value.Length <= 3);
+            var run = new Run(value);
+            if (word)
+            {
+                run.Cursor = Cursors.Hand;
+                run.ToolTip = "Click to see what this word means";
+                run.MouseEnter += (_, _) => run.TextDecorations = TextDecorations.Underline;
+                run.MouseLeave += (_, _) => run.TextDecorations = null;
+                // A short phrase is tried whole first ("station house"), then the word that was clicked.
+                string? whole = words is 2 or 3 && phrase != value ? phrase : null;
+                run.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    _ = ShowDefinitionAsync(value, whole);
+                };
+            }
+            block.Inlines.Add(run);
+        }
+    }
+
+    private void HideDefinition()
+    {
+        _defRequest++;
+        CardDef.Visibility = Visibility.Collapsed;
+        CardDefBody.Children.Clear();
+    }
+
+    private async Task ShowDefinitionAsync(string word, string? phrase)
+    {
+        int req = ++_defRequest, card = _request;
+        void Message(string text)
+        {
+            CardDefBody.Children.Clear();
+            CardDefBody.Children.Add(new TextBlock { Text = text, FontSize = 13, Foreground = Muted, TextWrapping = TextWrapping.Wrap });
+            CardDef.Visibility = Visibility.Visible;
+        }
+
+        Message($"Looking up “{word}”…");
+        TranslationResult? found;
+        try
+        {
+            found = phrase != null ? await App.Translator.DefineAsync(phrase) : null;
+            found ??= await App.Translator.DefineAsync(word);
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            if (req == _defRequest && card == _request) Message("Couldn't reach the dictionary. Check your internet connection.");
+            return;
+        }
+        if (req != _defRequest || card != _request) return;
+        if (found == null) { Message($"No definition found for “{word}”."); return; }
+
+        CardDefBody.Children.Clear();
+        var head = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap };
+        head.Inlines.Add(new Run(found.BaseForm ?? word) { Foreground = Brushes.White, FontWeight = FontWeights.SemiBold });
+        if (found.Text.Length > 0) head.Inlines.Add(new Run($"   {word}: {found.Text}") { Foreground = Subtle, FontSize = 12 });
+        var close = new TextBlock
+        {
+            Text = "\uE711", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 10, Foreground = Subtle, Cursor = Cursors.Hand,
+            Padding = new Thickness(6, 3, 0, 3), VerticalAlignment = VerticalAlignment.Top, ToolTip = "Hide the definition",
+        };
+        close.MouseLeftButtonUp += (_, e) => { e.Handled = true; HideDefinition(); };
+        var top = new DockPanel();
+        DockPanel.SetDock(close, Dock.Right);
+        top.Children.Add(close);
+        top.Children.Add(head);
+        CardDefBody.Children.Add(top);
+
+        foreach (var group in found.Dict.Take(2))
+        {
+            if (group.Pos.Length > 0)
+                CardDefBody.Children.Add(new TextBlock { Text = group.Pos, FontSize = 12, FontStyle = FontStyles.Italic, Foreground = Muted, Margin = new Thickness(0, 5, 0, 0) });
+            int n = 0;
+            foreach (var definition in group.Terms.Take(group == found.Dict[0] ? 3 : 2))
+            {
+                var line = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Soft, Margin = new Thickness(0, 2, 0, 0) };
+                if (group.Terms.Count > 1) line.Inlines.Add(new Run($"{++n}.  ") { Foreground = Subtle });
+                line.Inlines.Add(new Run(definition));
+                CardDefBody.Children.Add(line);
+            }
+        }
+        CardDefBody.Children.Add(new TextBlock { Text = "from Wiktionary", FontSize = 11, Foreground = Subtle, Margin = new Thickness(0, 6, 0, 0) });
+        CardDef.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Clicks a word of the translation, for the self-test, and reports what the card then says about it.</summary>
+    public async Task<string> SimulateDefineAsync(string word)
+    {
+        await ShowDefinitionAsync(word, null);
+        return string.Join(" | ", CardDefBody.Children.OfType<DockPanel>().SelectMany(d => d.Children.OfType<TextBlock>())
+            .Concat(CardDefBody.Children.OfType<TextBlock>())
+            .Select(t => t.Inlines.Count > 0 ? string.Concat(t.Inlines.OfType<Run>().Select(r => r.Text)) : t.Text)
+            .Where(t => t.Length > 0 && t != "\uE711"));
     }
 
     private void SetBase(string baseForm, int req)

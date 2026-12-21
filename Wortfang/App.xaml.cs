@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -27,6 +28,16 @@ public partial class App : Application
 
     public static string HotkeyText => FormatHotkey(Settings.HotkeyModifiers, Settings.HotkeyVk);
 
+    public static bool IsMouseHotkey(int vk) => MouseButtonName(vk) != null;
+
+    private static string? MouseButtonName(int vk) => vk switch
+    {
+        Native.VK_MBUTTON => "Middle mouse button",
+        Native.VK_XBUTTON1 => "Mouse side button (back)",
+        Native.VK_XBUTTON2 => "Mouse side button (forward)",
+        _ => null,
+    };
+
     public static string FormatHotkey(uint mods, int vk)
     {
         var parts = new List<string>();
@@ -34,6 +45,11 @@ public partial class App : Application
         if ((mods & Native.MOD_ALT) != 0) parts.Add("Alt");
         if ((mods & Native.MOD_SHIFT) != 0) parts.Add("Shift");
         if ((mods & Native.MOD_WIN) != 0) parts.Add("Win");
+        if (MouseButtonName(vk) is { } button)
+        {
+            parts.Add(button);
+            return string.Join(" + ", parts);
+        }
         var key = KeyInterop.KeyFromVirtualKey(vk);
         string name = key switch
         {
@@ -120,18 +136,88 @@ public partial class App : Application
     public bool RegisterHotkey()
     {
         UnregisterHotkey();
-        if (_messageWindow == null) return false;
-        _hotkeyRegistered = Native.RegisterHotKey(_messageWindow.Handle, HotkeyId,
-            Settings.HotkeyModifiers | Native.MOD_NOREPEAT, (uint)Settings.HotkeyVk);
+        if (IsMouseHotkey(Settings.HotkeyVk))
+        {
+            _mouseProc = MouseHook; // kept in a field: Windows calls it for as long as the hook lives
+            _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, Native.GetModuleHandle(null), 0);
+            _hotkeyRegistered = _mouseHook != IntPtr.Zero;
+        }
+        else
+        {
+            if (_messageWindow == null) return false;
+            _hotkeyRegistered = Native.RegisterHotKey(_messageWindow.Handle, HotkeyId,
+                Settings.HotkeyModifiers | Native.MOD_NOREPEAT, (uint)Settings.HotkeyVk);
+        }
         if (_trayOverlayItem != null) _trayOverlayItem.Text = $"Open overlay  ({HotkeyText})";
-        if (_tray != null) _tray.Text = $"Wortfang: press {HotkeyText} in your game";
+        if (_tray != null) _tray.Text = Clip($"Wortfang: press {HotkeyText} in your game");
         return _hotkeyRegistered;
     }
 
+    /// <summary>A tray tooltip longer than 63 characters makes Windows Forms throw.</summary>
+    private static string Clip(string text) => text.Length <= 63 ? text : text[..62] + "…";
+
     public void UnregisterHotkey()
     {
-        if (_hotkeyRegistered && _messageWindow != null) Native.UnregisterHotKey(_messageWindow.Handle, HotkeyId);
+        if (_mouseHook != IntPtr.Zero)
+        {
+            Native.UnhookWindowsHookEx(_mouseHook);
+            _mouseHook = IntPtr.Zero;
+        }
+        else if (_hotkeyRegistered && _messageWindow != null) Native.UnregisterHotKey(_messageWindow.Handle, HotkeyId);
         _hotkeyRegistered = false;
+    }
+
+    private IntPtr _mouseHook;
+    private Native.LowLevelMouseProc? _mouseProc;
+    private bool _swallowRelease;
+
+    /// <summary>Called instead of opening the overlay, so the self-test can count presses.</summary>
+    internal Action? HotkeyPressedForTest;
+
+    /// <summary>
+    /// Sees every mouse button press on the PC while a mouse button is the hotkey. It has to answer at once, or
+    /// Windows makes the whole mouse lag, so the real work is queued. The chosen button is kept from the program
+    /// underneath: a side button would otherwise also go "back" in the browser.
+    /// </summary>
+    private IntPtr MouseHook(int code, IntPtr wParam, IntPtr lParam)
+    {
+        if (code >= 0)
+        {
+            int message = wParam.ToInt32();
+            int button = message switch
+            {
+                Native.WM_MBUTTONDOWN or Native.WM_MBUTTONUP => Native.VK_MBUTTON,
+                Native.WM_XBUTTONDOWN or Native.WM_XBUTTONUP =>
+                    (Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam).mouseData >> 16) == 1 ? Native.VK_XBUTTON1 : Native.VK_XBUTTON2,
+                _ => 0,
+            };
+            if (button != 0 && button == Settings.HotkeyVk)
+            {
+                bool down = message is Native.WM_MBUTTONDOWN or Native.WM_XBUTTONDOWN;
+                if (down && ModifiersHeld() == (Settings.HotkeyModifiers & ~Native.MOD_NOREPEAT))
+                {
+                    _swallowRelease = true;
+                    Dispatcher.BeginInvoke(HotkeyPressedForTest ?? ToggleOverlay);
+                    return 1;
+                }
+                if (!down && _swallowRelease)
+                {
+                    _swallowRelease = false;
+                    return 1;
+                }
+            }
+        }
+        return Native.CallNextHookEx(_mouseHook, code, wParam, lParam);
+    }
+
+    private static uint ModifiersHeld()
+    {
+        static bool Down(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
+        uint mods = 0;
+        if (Down(Native.VK_CONTROL)) mods |= Native.MOD_CONTROL;
+        if (Down(Native.VK_MENU)) mods |= Native.MOD_ALT;
+        if (Down(Native.VK_SHIFT)) mods |= Native.MOD_SHIFT;
+        return mods;
     }
 
     // ───────────────────────── Overlay ─────────────────────────

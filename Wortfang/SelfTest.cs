@@ -9,9 +9,10 @@ namespace Wortfang;
 ///   --test-overlay image.png out.png [--click Wort] [--to Wort] [--type Wort] [--empty-click] [--save] [--report file]
 ///   --test-ocr image.png report.txt [--find Wort,Wort]
 ///   --test-dict report.txt [--archive file.tar.xz] [--words Wort,Wort]
-/// --test-overlay also takes --offline, which answers from the downloaded dictionary only.
+/// --test-overlay also takes --define word (click a word of the translation) and --offline, which answers from the downloaded dictionary only.
 ///   --test-main out.png [--tab n]
 ///   --test-capture report.txt
+///   --test-mouse-hotkey report.txt
 /// Combine with --data folder to keep test data away from the real word list.
 /// </summary>
 internal static class SelfTest
@@ -68,6 +69,8 @@ internal static class SelfTest
                     }
                 }
                 await Task.Delay(2500); // let the article and base-form lookups land
+                if (Arg("--define") is { } define)
+                    report.AppendLine($"define '{define}': {await overlay.SimulateDefineAsync(define)}");
                 overlay.SaveSnapshot(output);
                 if (Arg("--report") is { } reportPath) File.WriteAllText(reportPath, report.ToString(), Encoding.UTF8);
                 overlay.Close();
@@ -152,6 +155,29 @@ internal static class SelfTest
                 window.SaveSnapshot(output, int.Parse(Arg("--tab") ?? "0"));
                 await Task.Delay(100);
                 return 0;
+            }
+
+            if (args.Contains("--test-mouse-hotkey"))
+            {
+                // Makes the "forward" side button the hotkey, presses it by software and counts what arrives.
+                string reportPath = Arg("--test-mouse-hotkey")!;
+                var app = (App)Application.Current;
+                int presses = 0;
+                app.HotkeyPressedForTest = () => presses++;
+                App.Settings.HotkeyModifiers = 0;
+                App.Settings.HotkeyVk = Native.VK_XBUTTON2;
+                bool hooked = app.RegisterHotkey();
+                if (hooked)
+                {
+                    for (int i = 0; i < 2; i++)
+                    {
+                        Native.ClickSideButton(2);
+                        await Task.Delay(250);
+                    }
+                }
+                app.UnregisterHotkey();
+                File.WriteAllText(reportPath, $"hotkey: {App.HotkeyText}\nhooked: {hooked}\npresses seen: {presses} of 2\n", Encoding.UTF8);
+                return hooked && presses == 2 ? 0 : 1;
             }
 
             if (args.Contains("--test-capture"))

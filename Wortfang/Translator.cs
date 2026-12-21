@@ -232,6 +232,89 @@ public sealed class Translator
         return article.Length > 0 ? new ArticleInfo(article, via) : null;
     }
 
+    // ───────────────────────── Definitions ─────────────────────────
+
+    private static readonly Regex DefNoise = new(@"<style.*?</style>|<!--.*?-->|<span class=""defdate"".*?</span>", RegexOptions.Compiled | RegexOptions.Singleline);
+    private static readonly Regex DefTags = new(@"<[^>]+>", RegexOptions.Compiled);
+    private static readonly Regex FormOf = new(@"form-of-definition-link.*?title=""([^""#]+)""", RegexOptions.Compiled | RegexOptions.Singleline);
+
+    /// <summary>Definitions are offered for the words of a translation, which only English Wiktionary can explain.</summary>
+    public static bool CanDefine => App.Settings.TargetLang == "en";
+
+    /// <summary>
+    /// What an English word means, from English Wiktionary. Text is a note such as "plural of elegy", BaseForm the
+    /// word the definitions belong to, Dict the definitions by part of speech. Null if the word has no entry.
+    /// Throws if Wiktionary cannot be reached.
+    /// </summary>
+    public async Task<TranslationResult?> DefineAsync(string word)
+    {
+        word = word.Trim();
+        if (word.Length == 0) return null;
+        string key = "define|" + word;
+        lock (_gate)
+            if (_cache.TryGetValue(key, out var hit)) return hit.Dict.Count > 0 ? hit : null;
+        if (ForceOffline) throw new HttpRequestException("Offline (test).");
+
+        var (groups, baseForm, note) = await DefinitionsAsync(word);
+        if (groups.Count == 0 && word.Any(char.IsUpper)) (groups, baseForm, note) = await DefinitionsAsync(word.ToLowerInvariant());
+
+        var result = new TranslationResult { BaseForm = word.Any(char.IsUpper) && groups.Count > 0 ? word.ToLowerInvariant() : word };
+        if (baseForm != null && groups.Count == 0)
+        {
+            // "elegies" is only "plural of elegy": show that, with what an elegy is.
+            var (ofBase, _, _) = await DefinitionsAsync(baseForm);
+            if (ofBase.Count > 0)
+            {
+                result.Text = note;
+                result.BaseForm = baseForm;
+                groups = ofBase;
+            }
+        }
+        result.Dict = groups;
+        lock (_gate) _cache[key] = result;
+        QueueSave();
+        return groups.Count > 0 ? result : null;
+    }
+
+    private async Task<(List<DictGroup> groups, string? baseForm, string note)> DefinitionsAsync(string word)
+    {
+        var groups = new List<DictGroup>();
+        string? baseForm = null;
+        string note = "";
+        string url = "https://en.wiktionary.org/api/rest_v1/page/definition/" + Uri.EscapeDataString(word.Replace(' ', '_'));
+        using var resp = await _wiki.GetAsync(url);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return (groups, null, note);
+        resp.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        if (!doc.RootElement.TryGetProperty("en", out var english)) return (groups, null, note);
+
+        foreach (var entry in english.EnumerateArray())
+        {
+            string pos = entry.TryGetProperty("partOfSpeech", out var p) ? (p.GetString() ?? "").ToLowerInvariant() : "";
+            var group = groups.FirstOrDefault(g => g.Pos == pos);
+            if (!entry.TryGetProperty("definitions", out var definitions)) continue;
+            foreach (var definition in definitions.EnumerateArray())
+            {
+                string html = definition.TryGetProperty("definition", out var d) ? d.GetString() ?? "" : "";
+                string text = System.Net.WebUtility.HtmlDecode(DefTags.Replace(DefNoise.Replace(html, ""), ""));
+                text = Regex.Replace(text, @"\s+", " ").Trim();
+                if (text.Length == 0) continue;
+                if (FormOf.Match(html) is { Success: true } form)
+                {
+                    if (baseForm == null)
+                    {
+                        baseForm = System.Net.WebUtility.HtmlDecode(form.Groups[1].Value);
+                        note = text.TrimEnd('.');
+                    }
+                    continue; // "plural of elegy" is a pointer, not a definition
+                }
+                if (group == null) groups.Add(group = new DictGroup { Pos = pos });
+                if (group.Terms.Count < 3) group.Terms.Add(text);
+            }
+        }
+        return (groups.Take(3).ToList(), baseForm, note);
+    }
+
     private async Task<(string article, string? baseForm)> GenderFromWiktionaryAsync(string title)
     {
         var url = "https://de.wiktionary.org/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&format=json&formatversion=2&redirects=1&titles="

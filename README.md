@@ -1,4 +1,4 @@
-﻿# Wortfang
+# Wortfang
 
 **Improve your German with the games and videos that interest you.**
 
@@ -21,6 +21,7 @@ It does not teach German from zero. It has no lessons and no grammar course; it 
 - **Drag across words** to translate a phrase, such as an idiom or a separable verb.
 - **Type a word** into the box at the top left when the game draws it in a way the reader can't pick up.
 - **Hear it** read aloud.
+- **Don't know the English word either?** Click it on the card for its definition (Windows only for now, when translating into English).
 - **Keep working offline** (Windows only for now): download a free dictionary in Settings and single words still translate without the internet.
 - **Save words and sentences** to a list, then practise them as flashcards or export them to Anki. Saved words are highlighted the next time they appear.
 
@@ -56,6 +57,8 @@ The build is signed ad hoc, not by a registered developer. If you download it in
 4. If the screen has moved on, press **R** to read it again without leaving the overlay.
 5. Press **Esc** or the hotkey again to go back.
 
+The hotkey can be changed in Settings. On Windows it can also be a side or middle mouse button.
+
 On Windows, use **Borderless** or **Windowed** display mode in a game. In a video, pause first, so it doesn't play on while you read.
 
 ## Other languages
@@ -68,7 +71,7 @@ German is what Wortfang was built for, but under **Settings** you can also learn
 - **Nothing is paused for you.** The game or video keeps running behind the frozen picture, so pause it, or open the overlay during dialogue or in a menu.
 - **Some streaming services block screen capture.** Netflix and similar services can show up as a black picture, depending on the browser. In that case there is nothing for Wortfang to read.
 - **A word on its own can translate oddly.** Trust the sentence translation, or drag across the phrase.
-- **Privacy:** reading the screen happens on your computer. Only the word you click and its sentence are sent to Google Translate, and German nouns to German Wiktionary for the article. On Windows, if Google refuses, the same text goes to MyMemory instead. There is no account and no telemetry.
+- **Privacy:** reading the screen happens on your computer. Only the word you click and its sentence are sent to Google Translate, and German nouns to German Wiktionary for the article. On Windows, if Google refuses, the same text goes to MyMemory instead, and an English word you click for its definition goes to English Wiktionary. There is no account and no telemetry.
 - **The translator is unofficial.** Wortfang uses Google Translate's free web endpoint, which can change or limit requests without notice. When it limits you, the Windows app switches to a second Google route and then to MyMemory, whose answers are plainer: no dictionary form and no other meanings. The Mac app does not have these fallbacks yet.
 - **Offline dictionary (Windows only for now).** Settings can download a dictionary from [FreeDict](https://freedict.org) (German–English is about 20 MB, over 500,000 entries). It answers single words and set phrases when the online translator can't; whole sentences still need the internet. The dictionary is downloaded to your PC and is not part of this repository; it keeps its own licence, which is saved next to it.
 - **Your words** are stored in `%APPDATA%\Wortfang\wordlist.json` on Windows and `~/Library/Application Support/Wortfang/wordlist.json` on a Mac. The file is the same on both, so you can copy your list across.
