@@ -27,6 +27,8 @@ It does not teach German from zero. It has no lessons and no grammar course; it 
 
 ## Get started
 
+**Download it** from the [latest release](https://github.com/RUverse/wortfang/releases/latest): an `.exe` for Windows 10 or 11 and a `.dmg` for macOS 14 or later. The release page says how to get past the warning each system shows for an unsigned app. Or build it yourself:
+
 ### Windows
 
 You need Windows 10 or 11 with German added as a language, and the [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0) to build.
@@ -83,6 +85,8 @@ The Windows app is a single WPF app in [`Wortfang/`](Wortfang). `./tools/run-tes
 The Mac app is a Swift package in [`macos/`](macos): AppKit and SwiftUI, with Vision for text recognition and ScreenCaptureKit for the screenshot. `swift test --package-path macos` runs the unit tests; `macos/tools/run-tests.sh` runs the same mock-screen checks as the Windows script (`--ocr-only` skips the ones that need the internet). Reading order, sentences and the translator live in [`macos/Sources/WortfangCore`](macos/Sources/WortfangCore), ported from `ScreenText.cs` and `Translator.cs`; a change to one should go to the other.
 
 To offer another language, add a line to [`Languages.cs`](Wortfang/Languages.cs) and to [`Languages.swift`](macos/Sources/WortfangCore/Languages.swift).
+
+To publish a release, push a version tag such as `v0.1.0`: [`release.yml`](.github/workflows/release.yml) builds the `.exe` and the `.dmg` and attaches them.
 
 ## Licence
 

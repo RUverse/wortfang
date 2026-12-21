@@ -1,0 +1,74 @@
+name: release
+
+# Pushing a version tag (v0.1.0) builds both apps and publishes them as a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 9.0.x
+
+      # Self-contained: the download runs on a PC without .NET installed.
+      - name: Publish a self-contained exe
+        run: dotnet publish Wortfang/Wortfang.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o out
+
+      - name: Name the file after the version
+        run: Move-Item out/Wortfang.exe "Wortfang-${{ github.ref_name }}-windows-x64.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: Wortfang-*.exe
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Unit tests
+        run: swift test --package-path macos
+
+      - name: Build the app (Apple silicon and Intel)
+        run: macos/tools/build-app.sh --universal
+
+      - name: Pack the disk image
+        run: macos/tools/make-dmg.sh "Wortfang-${{ github.ref_name }}-macos.dmg"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: Wortfang-*.dmg
+
+  release:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum Wortfang-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "${{ github.ref_name }}" Wortfang-* SHA256SUMS.txt \
+            --repo "${{ github.repository }}" \
+            --title "Wortfang ${{ github.ref_name }}" \
+            --notes-file ../.github/release-notes.md \
+            --generate-notes
