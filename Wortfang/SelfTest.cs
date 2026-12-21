@@ -8,6 +8,8 @@ namespace Wortfang;
 /// Headless checks used while developing (never needed for normal use):
 ///   --test-overlay image.png out.png [--click Wort] [--to Wort] [--type Wort] [--empty-click] [--save] [--report file]
 ///   --test-ocr image.png report.txt [--find Wort,Wort]
+///   --test-dict report.txt [--archive file.tar.xz] [--words Wort,Wort]
+/// --test-overlay also takes --offline, which answers from the downloaded dictionary only.
 ///   --test-main out.png [--tab n]
 ///   --test-capture report.txt
 /// Combine with --data folder to keep test data away from the real word list.
@@ -28,6 +30,7 @@ internal static class SelfTest
             if (args.Contains("--test-overlay"))
             {
                 string image = Arg("--test-overlay")!, output = Arg("--test-overlay", 2)!;
+                Translator.ForceOffline = args.Contains("--offline");
                 var bmp = ScreenCapture.LoadFile(image);
                 var cap = new Capture(bmp, 0, 0, bmp.Width, bmp.Height, "Self-test", IntPtr.Zero);
                 var sw = Stopwatch.StartNew();
@@ -68,6 +71,40 @@ internal static class SelfTest
                 overlay.SaveSnapshot(output);
                 if (Arg("--report") is { } reportPath) File.WriteAllText(reportPath, report.ToString(), Encoding.UTF8);
                 overlay.Close();
+                return 0;
+            }
+
+            if (args.Contains("--test-dict"))
+            {
+                // Installs a FreeDict archive (or downloads the dictionary) into the data folder and looks words up:
+                //   --test-dict report.txt [--archive file.tar.xz] [--words a,b,c]
+                string reportPath = Arg("--test-dict")!;
+                string sl = App.Settings.SourceLang, tl = App.Settings.TargetLang;
+                var dict = App.Translator.Offline;
+                var report = new StringBuilder();
+                var steps = new Progress<string>(_ => { });
+                var sw = Stopwatch.StartNew();
+                if (Arg("--archive") is { } archive)
+                    await dict.InstallFromArchiveAsync(archive, OfflineDictionary.PairFor(sl, tl)!, "test", 0, steps, CancellationToken.None);
+                else if (dict.Installed(sl, tl) == null)
+                    await dict.InstallAsync(sl, tl, steps, CancellationToken.None);
+                report.AppendLine($"install: {sw.ElapsedMilliseconds} ms");
+
+                sw.Restart();
+                var info = dict.Installed(sl, tl);
+                report.AppendLine($"load: {sw.ElapsedMilliseconds} ms, {info?.Headwords} headwords, edition {info?.Edition}");
+                foreach (var word in (Arg("--words") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    sw.Restart();
+                    var r = dict.Lookup(word, sl, tl);
+                    var article = dict.Article(word, sl, tl);
+                    long ms = sw.ElapsedMilliseconds;
+                    string art = article == null ? "" : article.BaseForm == null ? $"[{article.Article}] " : $"[{article.Article} {article.BaseForm}] ";
+                    report.AppendLine(r == null
+                        ? $"{word}: (not found) {art}({ms} ms)"
+                        : $"{word}: {art}{r.Text} | base: {r.BaseForm} | {string.Join("; ", r.Dict.Select(g => $"{g.Pos}: {string.Join(", ", g.Terms)}"))} ({ms} ms)");
+                }
+                File.WriteAllText(reportPath, report.ToString(), Encoding.UTF8);
                 return 0;
             }
 

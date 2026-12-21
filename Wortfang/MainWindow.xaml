@@ -172,6 +172,7 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Text="Overlay hotkey" Style="{StaticResource SettingLabel}"/>
@@ -207,33 +208,39 @@
                         <ComboBox x:Name="LangBox" Grid.Row="3" Grid.Column="1" Width="240" HorizontalAlignment="Left" Margin="0,8"
                                   DisplayMemberPath="Value" SelectedValuePath="Key" SelectionChanged="LangBox_SelectionChanged"/>
 
-                        <TextBlock Grid.Row="4" Text="Pronunciation voice" Style="{StaticResource SettingLabel}"/>
-                        <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
+                        <TextBlock Grid.Row="4" Text="Offline dictionary" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="4" Grid.Column="1" Margin="0,8">
+                            <Button x:Name="DictBtn" Content="Download" HorizontalAlignment="Left" Click="DictBtn_Click"/>
+                            <TextBlock x:Name="DictStatus" Style="{StaticResource Secondary}" FontSize="12.5" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <TextBlock Grid.Row="5" Text="Pronunciation voice" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
                             <ComboBox x:Name="VoiceBox" Width="240" SelectionChanged="VoiceBox_SelectionChanged"/>
                             <Button Content="Listen" Margin="10,0,0,0" Click="TestVoice_Click"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="5" Text="Darken the game" Style="{StaticResource SettingLabel}"/>
-                        <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
+                        <TextBlock Grid.Row="6" Text="Darken the game" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
                             <Slider x:Name="DimSlider" Width="240" Minimum="0" Maximum="0.7" ValueChanged="DimSlider_ValueChanged" VerticalAlignment="Center"/>
                             <TextBlock x:Name="DimText" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource Secondary}"/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="6" Text="Text reading" Style="{StaticResource SettingLabel}"/>
-                        <StackPanel Grid.Row="6" Grid.Column="1" Margin="0,8">
+                        <TextBlock Grid.Row="7" Text="Text reading" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="7" Grid.Column="1" Margin="0,8">
                             <ComboBox x:Name="ScaleBox" Width="240" HorizontalAlignment="Left" DisplayMemberPath="Value" SelectedValuePath="Key"
                                       SelectionChanged="ScaleBox_SelectionChanged"/>
                             <TextBlock Style="{StaticResource Secondary}" FontSize="12.5" Margin="0,6,0,0" TextWrapping="Wrap"
                                        Text="If small or fancy game fonts are misread, try a larger setting. It takes a little longer."/>
                         </StackPanel>
 
-                        <TextBlock Grid.Row="7" Text="Your data" Style="{StaticResource SettingLabel}"/>
-                        <StackPanel Grid.Row="7" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
+                        <TextBlock Grid.Row="8" Text="Your data" Style="{StaticResource SettingLabel}"/>
+                        <StackPanel Grid.Row="8" Grid.Column="1" Orientation="Horizontal" Margin="0,8">
                             <Button Content="Open data folder" Click="OpenData_Click"/>
                             <TextBlock x:Name="DataPathText" Margin="12,0,0,0" VerticalAlignment="Center" Style="{StaticResource Secondary}" FontSize="12.5"/>
                         </StackPanel>
 
-                        <Border Grid.Row="8" Grid.ColumnSpan="2" Margin="0,18,0,0" Padding="16,12" CornerRadius="8" Background="#14FFFFFF">
+                        <Border Grid.Row="9" Grid.ColumnSpan="2" Margin="0,18,0,0" Padding="16,12" CornerRadius="8" Background="#14FFFFFF">
                             <StackPanel>
                                 <TextBlock Text="Good to know" FontWeight="SemiBold" Margin="0,0,0,6"/>
                                 <TextBlock TextWrapping="Wrap" Style="{StaticResource Secondary}" LineHeight="20">

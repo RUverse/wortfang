@@ -16,6 +16,16 @@ public sealed class TranslationResult
     public string Text { get; set; } = "";
     public string? BaseForm { get; set; }
     public List<DictGroup> Dict { get; set; } = new();
+
+    /// <summary>The answer came from the downloaded dictionary, not the online translator. Never stored.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Offline { get; set; }
+}
+
+/// <summary>Every translation service answered "too many requests"; nothing is wrong with the connection.</summary>
+public sealed class TranslatorBusyException : Exception
+{
+    public TranslatorBusyException() : base("The translation services are limiting requests right now.") { }
 }
 
 /// <summary>A noun's article. BaseForm is set when the article belongs to the dictionary form rather than the word asked about.</summary>
@@ -30,6 +40,23 @@ public sealed class Translator
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(8) };
     private readonly HttpClient _wiki = new() { Timeout = TimeSpan.FromSeconds(8) };
     private readonly Dictionary<string, TranslationResult> _cache;
+
+    // Google's free endpoint under two client names. Google limits each one separately, so when one answers
+    // "429 Too Many Requests" (which can last hours for an address) the other usually still works.
+    private static readonly string[] Routes =
+    {
+        "https://translate.googleapis.com/translate_a/single?client=gtx",
+        "https://clients5.google.com/translate_a/single?client=dict-chrome-ex",
+    };
+    private static readonly TimeSpan Rest = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan ShortRest = TimeSpan.FromMinutes(1);
+
+    /// <summary>The downloadable dictionary that answers when the online translator cannot.</summary>
+    public OfflineDictionary Offline { get; } = new();
+
+    /// <summary>Pretend there is no internet, so the self-tests can exercise the offline dictionary.</summary>
+    public static bool ForceOffline { get; set; }
+    private readonly DateTime[] _restUntil = new DateTime[Routes.Length];
     private readonly object _gate = new();
     private int _saveQueued;
 
@@ -80,14 +107,84 @@ public sealed class Translator
         lock (_gate)
             if (_cache.TryGetValue(key, out var hit)) return hit;
 
-        var url = $"https://translate.googleapis.com/translate_a/single?client=gtx&sl={sl}&tl={tl}&dt=t&dt=bd&dj=1&q={Uri.EscapeDataString(text)}";
-        using var resp = await _http.GetAsync(url);
-        resp.EnsureSuccessStatusCode();
-        var result = Parse(await resp.Content.ReadAsStringAsync());
+        string query = $"&sl={sl}&tl={tl}&dt=t&dt=bd&dj=1&q={Uri.EscapeDataString(text)}";
+        bool limited = false;
+        Exception? failure = null;
 
-        lock (_gate) _cache[key] = result;
-        QueueSave();
-        return result;
+        // Routes that recently refused go last, so a limited one costs a request only once every few minutes.
+        var now = DateTime.UtcNow;
+        bool allResting = _restUntil.All(t => t > now);
+
+        // With every route down a moment ago, answer from the downloaded dictionary straight away instead of
+        // making each click wait for the network to fail again.
+        TranslationResult? local = null;
+        bool askedLocal = false;
+        if (allResting || ForceOffline)
+        {
+            askedLocal = true;
+            local = await Task.Run(() => Offline.Lookup(text, sl, tl));
+            if (local != null) return local;
+        }
+
+        foreach (int i in Enumerable.Range(0, Routes.Length).OrderBy(i => _restUntil[i] > now ? 1 : 0).ThenBy(i => i))
+        {
+            if (ForceOffline) { failure = new HttpRequestException("Offline (test)."); break; }
+            try
+            {
+                using var resp = await _http.GetAsync(Routes[i] + query);
+                int status = (int)resp.StatusCode;
+                if (status == 429 || status == 403 || status >= 500)
+                {
+                    limited |= status == 429;
+                    _restUntil[i] = DateTime.UtcNow + Rest;
+                    failure = new HttpRequestException($"The translator answered {status}.");
+                    continue;
+                }
+                resp.EnsureSuccessStatusCode();
+                var result = Parse(await resp.Content.ReadAsStringAsync());
+                lock (_gate) _cache[key] = result;
+                QueueSave();
+                return result;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+            {
+                failure = ex;
+                _restUntil[i] = DateTime.UtcNow + ShortRest;
+            }
+        }
+
+        // No online answer. The downloaded dictionary knows single words and set phrases, with their other
+        // meanings, which is more than the last resort below does. Its answers are not remembered either.
+        if (!askedLocal) local = await Task.Run(() => Offline.Lookup(text, sl, tl));
+        if (local != null) return local;
+        if (ForceOffline) throw failure!;
+
+        // Last resort: a different service altogether. It knows no dictionary forms, so its answers are not
+        // remembered; the next lookup asks Google again.
+        if (await FromMyMemoryAsync(text, sl, tl) is { } plain) return plain;
+
+        if (limited) throw new TranslatorBusyException();
+        throw failure ?? new HttpRequestException("No translation service answered.");
+    }
+
+    private async Task<TranslationResult?> FromMyMemoryAsync(string text, string sl, string tl)
+    {
+        if (text.Length > 450) return null; // its limit for one request
+        try
+        {
+            var url = $"https://api.mymemory.translated.net/get?q={Uri.EscapeDataString(text)}&langpair={sl}|{tl}";
+            using var resp = await _http.GetAsync(url);
+            if (!resp.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            if (root.TryGetProperty("responseStatus", out var status) && status.ToString() != "200") return null;
+            string? translated = root.GetProperty("responseData").GetProperty("translatedText").GetString();
+            return string.IsNullOrWhiteSpace(translated) ? null : new TranslationResult { Text = translated.Trim() };
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -104,14 +201,32 @@ public sealed class Translator
             if (_cache.TryGetValue(key, out var hit))
                 return hit.Text.Length > 0 ? new ArticleInfo(hit.Text, hit.BaseForm) : null;
 
-        var (article, baseForm) = await GenderFromWiktionaryAsync(word);
+        // Wiktionary is the better authority on gender, so it is asked first. The downloaded dictionary steps in
+        // when Wiktionary cannot be reached, and when it has no page for the word.
+        ArticleInfo? Local() => Offline.Article(word, App.Settings.SourceLang, App.Settings.TargetLang);
+
+        string article = "";
         string? via = null;
-        if (article.Length == 0 && baseForm != null && !string.Equals(baseForm, word, StringComparison.Ordinal))
+        try
         {
-            (article, _) = await GenderFromWiktionaryAsync(baseForm);
-            via = baseForm;
+            if (ForceOffline) throw new HttpRequestException("Offline (test).");
+            (article, var baseForm) = await GenderFromWiktionaryAsync(word);
+            if (article.Length == 0 && baseForm != null && !string.Equals(baseForm, word, StringComparison.Ordinal))
+            {
+                (article, _) = await GenderFromWiktionaryAsync(baseForm);
+                via = baseForm;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return await Task.Run(Local); // not remembered: Wiktionary gets another chance next time
         }
 
+        if (article.Length == 0 && await Task.Run(Local) is { } local)
+        {
+            article = local.Article;
+            via = local.BaseForm;
+        }
         lock (_gate) _cache[key] = new TranslationResult { Text = article, BaseForm = article.Length > 0 ? via : null };
         QueueSave();
         return article.Length > 0 ? new ArticleInfo(article, via) : null;
